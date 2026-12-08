@@ -1,0 +1,20 @@
+name: CI
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - name: Dependency vulnerabilities (production deps)
+        run: npm audit --omit=dev --audit-level=high
+      - name: API, security and database tests
+        run: npm test
+      - run: npx playwright-core install --with-deps chromium
+      - name: Browser, responsive and accessibility tests
+        run: npm run test:e2e
+      - name: Load test
+        run: npm run load
+        env: { LOAD_N: '100' }

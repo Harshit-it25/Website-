@@ -1,0 +1,28 @@
+{
+  "name": "course-feedback-portal",
+  "version": "1.0.0",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "import": "node import-roster.js",
+    "backup": "node backup.js",
+    "dev": "node --env-file=.env server.js",
+    "migrate": "node migrate.js",
+    "seed": "node seed.js",
+    "test": "node --test \"test/*.test.js\"",
+    "test:e2e": "node --test \"test/e2e/*.test.js\"",
+    "load": "node test/load.js"
+  },
+  "dependencies": {
+    "better-sqlite3": "^13.2.0",
+    "express": "^5.3.0"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "axe-core": "^4.14.1",
+    "playwright-core": "^1.65.2"
+  }
+}

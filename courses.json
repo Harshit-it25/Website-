@@ -1,0 +1,130 @@
+[
+ {
+  "sem": "III",
+  "code": "SE2191",
+  "title": "Digital Logic and Computer Architecture",
+  "instructor": "Amit Kumar Chanchal",
+  "credits": 3,
+  "type": "Theory"
+ },
+ {
+  "sem": "III",
+  "code": "SC2110",
+  "title": "Database Management Systems",
+  "instructor": "Yash Ghadale",
+  "credits": 3,
+  "type": "Theory"
+ },
+ {
+  "sem": "III",
+  "code": "AS2007",
+  "title": "Engineering Mathematics",
+  "instructor": "Arpita Mandal",
+  "credits": 4,
+  "type": "Theory"
+ },
+ {
+  "sem": "III",
+  "code": "AS2008",
+  "title": "Discrete Mathematics",
+  "instructor": "Arindam Sarkar",
+  "credits": 3,
+  "type": "Theory"
+ },
+ {
+  "sem": "III",
+  "code": "SC2023",
+  "title": "Python for Data Science",
+  "instructor": "Nikhil Kumar",
+  "credits": 3,
+  "type": "Lab"
+ },
+ {
+  "sem": "III",
+  "code": "SE2291",
+  "title": "Digital Logic and Computer Architecture Lab",
+  "instructor": "Amit Kumar Chanchal",
+  "credits": 1,
+  "type": "Lab"
+ },
+ {
+  "sem": "III",
+  "code": "SC2112",
+  "title": "Database Management Systems Lab",
+  "instructor": "Yash Ghadale",
+  "credits": 1,
+  "type": "Lab"
+ },
+ {
+  "sem": "V",
+  "code": "SC3110",
+  "title": "Database Management Systems",
+  "instructor": "Yash Ghadale",
+  "credits": 3,
+  "type": "Theory"
+ },
+ {
+  "sem": "V",
+  "code": "SC3211",
+  "title": "Cyber Security",
+  "instructor": "Anish Tiwary",
+  "credits": 3,
+  "type": "Theory"
+ },
+ {
+  "sem": "V",
+  "code": "SC3311",
+  "title": "Machine Learning",
+  "instructor": "Krishnendu Jana",
+  "credits": 3,
+  "type": "Theory"
+ },
+ {
+  "sem": "V",
+  "code": "SC3222",
+  "title": "PE-1 Ethical Hacking and Penetration Testing",
+  "instructor": "Mahesh Patil",
+  "credits": 4,
+  "type": "Theory"
+ },
+ {
+  "sem": "V",
+  "code": "SC3444",
+  "title": "PE-2 MLOps and DevOps",
+  "instructor": "Pawan Kumar",
+  "credits": 4,
+  "type": "Theory"
+ },
+ {
+  "sem": "V",
+  "code": "SC3215",
+  "title": "Cyber Security Practice and Tools",
+  "instructor": "Dhanraj Dhandargi",
+  "credits": 2,
+  "type": "Lab"
+ },
+ {
+  "sem": "V",
+  "code": "SC3313",
+  "title": "Machine Learning Lab",
+  "instructor": "Krishnendu Jana",
+  "credits": 1,
+  "type": "Lab"
+ },
+ {
+  "sem": "V",
+  "code": "SC3112",
+  "title": "Database Management Systems Lab",
+  "instructor": "Yash Ghadale",
+  "credits": 1,
+  "type": "Lab"
+ },
+ {
+  "sem": "V",
+  "code": "SC3801",
+  "title": "Mini Project",
+  "instructor": "Amit Kumar Chanchal",
+  "credits": 1,
+  "type": "Lab"
+ }
+]
