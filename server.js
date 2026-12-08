@@ -236,25 +236,6 @@ app.post('/api/account/delete', auth('sid'), ah(async (req, res) => {
   res.json({ ok: true });
 }));
 
-app.post('/api/account/change-code', auth('sid'), ah(async (req, res) => {
-  const prn = req.user.prn;
-  const cur = String(req.body.current || '').trim().toUpperCase();
-  const nw = String(req.body.next || '').trim().toUpperCase();
-  if (over('prn:' + prn, 5)) return res.status(429).json({ error: 'Too many attempts. Try again in 15 minutes.' });
-  const row = await col().roster.findOne({ prn });
-  if (!row || !row.salt || !crypto.timingSafeEqual(await hashCodeAsync(cur.slice(0, 32), row.salt), Buffer.from(row.code_hash, 'hex'))) {
-    bump('prn:' + prn);
-    return res.status(403).json({ error: 'Current access code is incorrect.' });
-  }
-  if (nw.length < 10 || nw.length > 32 || new Set(nw).size < 4) return res.status(400).json({ error: 'New access code must be 10 to 32 characters and not repetitive.' });
-  if (nw === cur) return res.status(400).json({ error: 'New access code must be different from the current one.' });
-  const salt = crypto.randomBytes(16).toString('hex');
-  await col().roster.updateOne({ prn }, { $set: { salt, code_hash: (await hashCodeAsync(nw, salt)).toString('hex') } });
-  for (const [k, s] of sessions) if (s.prn === prn && k !== req.token) sessions.delete(k);
-  log({ event: 'code_changed' });
-  res.json({ ok: true });
-}));
-
 app.get('/api/me', auth('sid'), ah(async (req, res) => res.json(await me(req.user))));
 
 app.post('/api/submit', auth('sid'), ah(async (req, res) => {

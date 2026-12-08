@@ -15,7 +15,6 @@ describe('authentication and authorization', () => {
       ['/api/me'],
       ['/api/submit', {}],
       ['/api/account/delete', {}],
-      ['/api/account/change-code', {}],
       ['/api/admin/summary'],
       ['/api/admin/reset-code', {}],
       ['/api/admin/close', {}],
