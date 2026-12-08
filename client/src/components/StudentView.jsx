@@ -2,7 +2,6 @@ import React, { useState, useRef } from 'react';
 import { api } from '../api';
 
 export default function StudentView({ qs, me, setMe, note, setNote }) {
-  const [loginMode, setLoginMode] = useState('otp');
   const [email, setEmail] = useState('');
   const [otp, setOtp] = useState('');
   const [otpSent, setOtpSent] = useState(false);
@@ -34,12 +33,12 @@ export default function StudentView({ qs, me, setMe, note, setNote }) {
   const semRef = useRef(null);
   const formRef = useRef(null);
 
-  function validateIdentity(requireEmail) {
+  function validateIdentity() {
     const em = email.trim().toLowerCase();
     const p = prn.trim();
     const n = name.trim();
     setInvalidField('');
-    if (requireEmail && !/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(em)) {
+    if (!/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(em)) {
       setInvalidField('email');
       setErr('Enter a valid email address.');
       emailRef.current?.focus();
@@ -68,43 +67,17 @@ export default function StudentView({ qs, me, setMe, note, setNote }) {
 
   async function handleLogin(e) {
     e.preventDefault();
-    if (loginMode === 'otp') {
-      if (!otpSent) {
-        const v = validateIdentity(true);
-        if (!v) return;
-        setSigningIn(true);
-        setErr('');
-        try {
-          const res = await api('/api/login/request-otp', { email: v.em, prn: v.p, name: v.n, sem });
-          setOtpSent(true);
-          setDevOtp(res.devOtp || '');
-          setOtp('');
-          setTimeout(() => otpRef.current?.focus(), 0);
-        } catch (ex) {
-          setErr(ex.message);
-        } finally {
-          setSigningIn(false);
-        }
-        return;
-      }
-
-      const code = otp.trim();
-      if (!/^\d{6}$/.test(code)) {
-        setInvalidField('otp');
-        setErr('Enter the 6-digit OTP sent to your email.');
-        otpRef.current?.focus();
-        return;
-      }
+    if (!otpSent) {
+      const v = validateIdentity();
+      if (!v) return;
       setSigningIn(true);
       setErr('');
       try {
-        const data = await api('/api/login/verify-otp', { email: email.trim().toLowerCase(), otp: code });
-        setMe(data);
-        setNote('');
-        setSelectedCode('');
-        setFlash('');
-        setOtpSent(false);
-        setDevOtp('');
+        const res = await api('/api/login/request-otp', { email: v.em, prn: v.p, name: v.n, sem });
+        setOtpSent(true);
+        setDevOtp(res.devOtp || '');
+        setOtp('');
+        setTimeout(() => otpRef.current?.focus(), 0);
       } catch (ex) {
         setErr(ex.message);
       } finally {
@@ -113,16 +86,23 @@ export default function StudentView({ qs, me, setMe, note, setNote }) {
       return;
     }
 
-    const v = validateIdentity(false);
-    if (!v) return;
+    const code = otp.trim();
+    if (!/^\d{6}$/.test(code)) {
+      setInvalidField('otp');
+      setErr('Enter the 6-digit OTP sent to your email.');
+      otpRef.current?.focus();
+      return;
+    }
     setSigningIn(true);
     setErr('');
     try {
-      const data = await api('/api/login', { prn: v.p, name: v.n, sem });
+      const data = await api('/api/login/verify-otp', { email: email.trim().toLowerCase(), otp: code });
       setMe(data);
       setNote('');
       setSelectedCode('');
       setFlash('');
+      setOtpSent(false);
+      setDevOtp('');
     } catch (ex) {
       setErr(ex.message);
     } finally {
@@ -208,25 +188,9 @@ export default function StudentView({ qs, me, setMe, note, setNote }) {
     return (
       <form className="panel narrow" onSubmit={handleLogin} noValidate>
         <h2>Sign in to give feedback</h2>
-        <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
-          <button
-            type="button"
-            className={`btn${loginMode === 'otp' ? ' pri' : ''}`}
-            onClick={() => { setLoginMode('otp'); setErr(''); }}
-          >
-            Email &amp; OTP
-          </button>
-          <button
-            type="button"
-            className={`btn${loginMode === 'prn' ? ' pri' : ''}`}
-            onClick={() => { setLoginMode('prn'); setOtpSent(false); setErr(''); }}
-          >
-            PRN Only
-          </button>
-        </div>
         {note && <div className="notice">{note}</div>}
 
-        {loginMode === 'otp' && otpSent ? (
+        {otpSent ? (
           <>
             <div className="notice">
               A 6-digit OTP was sent to <b>{email.trim().toLowerCase()}</b>.
@@ -260,21 +224,19 @@ export default function StudentView({ qs, me, setMe, note, setNote }) {
           </>
         ) : (
           <>
-            {loginMode === 'otp' && (
-              <label className="f">
-                Email ID
-                <input
-                  ref={emailRef}
-                  id="email"
-                  type="email"
-                  value={email}
-                  onChange={e => setEmail(e.target.value)}
-                  aria-invalid={invalidField === 'email' || undefined}
-                  autoComplete="email"
-                  maxLength={120}
-                />
-              </label>
-            )}
+            <label className="f">
+              Email ID
+              <input
+                ref={emailRef}
+                id="email"
+                type="email"
+                value={email}
+                onChange={e => setEmail(e.target.value)}
+                aria-invalid={invalidField === 'email' || undefined}
+                autoComplete="email"
+                maxLength={120}
+              />
+            </label>
             <label className="f">
               PRN
               <input
@@ -315,12 +277,10 @@ export default function StudentView({ qs, me, setMe, note, setNote }) {
               </select>
             </label>
             <div className="notice">
-              Your PRN and name are used only to identify your semester and stop duplicate submissions. They are never stored with your ratings.
+              Your email, PRN, and name are used only to verify your identity, identify your semester, and stop duplicate submissions. They are never stored with your ratings.
             </div>
             <button className="btn pri" id="go1" type="submit" disabled={signingIn}>
-              {loginMode === 'otp'
-                ? (signingIn ? 'Sending OTP\u2026' : 'Send OTP')
-                : (signingIn ? 'Signing in\u2026' : 'Sign in')}
+              {signingIn ? 'Sending OTP\u2026' : 'Send OTP'}
             </button>
           </>
         )}

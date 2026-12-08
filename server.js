@@ -114,28 +114,6 @@ async function me(u) {
   };
 }
 
-app.post('/api/login', ah(async (req, res) => {
-  const prn = String(req.body.prn || '').trim().toLowerCase().slice(0, 40);
-  const name = String(req.body.name || '').trim().replace(/\s+/g, ' ').slice(0, 80);
-  const sem = String(req.body.sem || '').trim().toUpperCase().slice(0, 10);
-  if (over('ip:' + req.ip, 100) || over('prn:' + prn, 10)) return res.status(429).json({ error: 'Too many attempts. Try again in 15 minutes.' });
-  if (!/^[a-z0-9._@-]{3,40}$/i.test(prn)) return res.status(400).json({ error: 'Enter a valid PRN (3 to 40 characters).' });
-  if (name.length < 2) return res.status(400).json({ error: 'Enter your full name.' });
-  if (!COURSES.some(c => c.sem === sem)) return res.status(400).json({ error: 'Select a valid semester.' });
-
-  const { roster } = col();
-  let row = await roster.findOne({ prn });
-  if (row && row.sem !== sem) { bump('ip:' + req.ip); bump('prn:' + prn); return res.status(401).json({ error: 'PRN is registered under a different semester.' }); }
-  if (!row) {
-    await roster.insertOne({ prn, name, sem, salt: '', code_hash: '' });
-    row = { prn, sem };
-  } else if (row.name !== name) {
-    await roster.updateOne({ prn }, { $set: { name } });
-  }
-  start(req, res, 'sid', { prn: row.prn, name, sem: row.sem }, 60 * 60e3);
-  res.json(await me({ prn: row.prn, name, sem: row.sem }));
-}));
-
 const SMTP_USER = process.env.SMTP_USER || '';
 const SMTP_PASS = process.env.SMTP_PASS || '';
 const mailTransport = SMTP_USER && SMTP_PASS
