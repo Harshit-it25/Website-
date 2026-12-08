@@ -175,7 +175,7 @@ app.post('/api/login/request-otp', ah(async (req, res) => {
   const name = String(req.body.name || '').trim().replace(/\s+/g, ' ').slice(0, 80);
   const sem = String(req.body.sem || '').trim().toUpperCase().slice(0, 10);
 
-  if (over('ip:' + req.ip, 100) || over('otp-email:' + email, 5)) {
+  if (over('ip:' + req.ip, 500) || over('otp-email:' + email, 5)) {
     return res.status(429).json({ error: 'Too many OTP requests. Try again in 15 minutes.' });
   }
   if (!/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(email)) return res.status(400).json({ error: 'Enter a valid email address.' });
@@ -199,7 +199,7 @@ app.post('/api/login/request-otp', ah(async (req, res) => {
 app.post('/api/login/verify-otp', ah(async (req, res) => {
   const email = String(req.body.email || '').trim().toLowerCase().slice(0, 120);
   const otp = String(req.body.otp || '').trim();
-  if (over('ip:' + req.ip, 100) || over('otp-try:' + email, 10)) {
+  if (over('ip:' + req.ip, 500) || over('otp-try:' + email, 10)) {
     return res.status(429).json({ error: 'Too many attempts. Try again in 15 minutes.' });
   }
   if (!/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(email)) return res.status(400).json({ error: 'Enter a valid email address.' });
