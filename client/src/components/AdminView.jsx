@@ -274,13 +274,13 @@ export default function AdminView() {
             <p className="note">Submissions are closed and rating summaries are published below.</p>
             <div id="rw">
               {!confirmReopen ? (
-                <button className="btn" id="reopen" onClick={() => setConfirmReopen(true)}>
-                  Reopen feedback window
+                <button className="btn pri" id="reopen" onClick={() => setConfirmReopen(true)}>
+                  Open submissions again
                 </button>
               ) : (
                 <>
-                  <span className="err">Reopen the window so students can submit again?</span>{' '}
-                  <button className="btn pri" id="yes-reopen" onClick={handleReopenWindow}>Yes, reopen it</button>{' '}
+                  <span className="err">Open submissions so students can fill feedback again?</span>{' '}
+                  <button className="btn pri" id="yes-reopen" onClick={handleReopenWindow}>Yes, open submissions</button>{' '}
                   <button className="btn" id="no-reopen" onClick={() => setConfirmReopen(false)}>Cancel</button>
                 </>
               )}
