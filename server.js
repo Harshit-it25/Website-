@@ -1,6 +1,9 @@
 'use strict';
-const express = require('express'), crypto = require('crypto'), path = require('path');
-const { db, hashCode, hashCodeAsync, newCode, save, backup } = require('./db');
+const express = require('express');
+const crypto = require('crypto');
+const path = require('path');
+const nodemailer = require('nodemailer');
+const { connect, col, hashCodeAsync, newCode, createOtp, verifyOtp, save, delAccount, backup } = require('./db');
 const COURSES = require('./courses.json');
 const { cats: CATS, q: QS } = require('./public/questions.json');
 
@@ -10,8 +13,8 @@ if (ADMIN_PW.length < 12) { console.error('Set ADMIN_PASSWORD (at least 12 chara
 const MIN = 5, NQ = QS.length, WIN = 15 * 60e3;
 const catIdx = Object.fromEntries(CATS.map(c => [c.k, QS.map((q, i) => q[0] === c.k ? i : -1).filter(i => i >= 0)]));
 
-const log = o => console.log(JSON.stringify({ t: new Date().toISOString(), ...o }));   // never log bodies, codes or ratings
-const ah = fn => (req, res, next) => fn(req, res, next).catch(next);
+const log = o => console.log(JSON.stringify({ t: new Date().toISOString(), ...o }));
+const ah = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 const app = express();
 app.disable('x-powered-by');
 if (process.env.TRUST_PROXY) app.set('trust proxy', 1);
@@ -20,38 +23,65 @@ if (process.env.TRUST_PROXY) app.set('trust proxy', 1);
 app.use((req, res, next) => {
   res.set({
     'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
-    'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer',
-    'Permissions-Policy': 'camera=(), microphone=(), geolocation=()', 'Cross-Origin-Opener-Policy': 'same-origin'
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'no-referrer',
+    'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+    'Cross-Origin-Opener-Policy': 'same-origin'
   });
   if (PROD) res.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   if (req.path.startsWith('/api/')) res.set('Cache-Control', 'no-store');
   next();
 });
-app.use((req, res, next) => { if (!req.path.startsWith('/api/')) return next(); const t = process.hrtime.bigint();
-  res.on('finish', () => log({ m: req.method, p: req.path, s: res.statusCode, ms: Number((process.hrtime.bigint() - t) / 1000000n) })); next(); });
-// CSRF defence in depth (cookies are also SameSite=Strict): same-origin + JSON only for writes
 app.use((req, res, next) => {
-  if (req.method === 'GET' || req.method === 'HEAD') return next();
+  if (!req.path.startsWith('/api/')) return next();
+  const t = process.hrtime.bigint();
+  res.on('finish', () => log({ m: req.method, p: req.path, s: res.statusCode, ms: Number((process.hrtime.bigint() - t) / 1000000n) }));
+  next();
+});
+const ALLOWED_ORIGINS = new Set(
+  (process.env.CORS_ORIGIN || '').split(',').map(s => s.trim().replace(/\/+$/, '')).filter(Boolean)
+);
+app.use((req, res, next) => {
   const o = req.headers.origin;
-  try { if (!o || new URL(o).host !== req.headers.host) return res.status(403).json({ error: 'Forbidden.' }); }
-  catch (e) { return res.status(403).json({ error: 'Forbidden.' }); }
+  if (o && ALLOWED_ORIGINS.has(o)) {
+    res.set({
+      'Access-Control-Allow-Origin': o,
+      'Access-Control-Allow-Credentials': 'true',
+      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type',
+      'Vary': 'Origin'
+    });
+    if (req.method === 'OPTIONS') return res.sendStatus(204);
+  }
+  if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return next();
+  try {
+    if (!o || (new URL(o).host !== req.headers.host && !ALLOWED_ORIGINS.has(o))) {
+      return res.status(403).json({ error: 'Forbidden.' });
+    }
+  } catch (e) { return res.status(403).json({ error: 'Forbidden.' }); }
   if (!req.is('application/json')) return res.status(415).json({ error: 'Unsupported.' });
   next();
 });
 app.use(express.json({ limit: '20kb' }));
-app.use('/api', (req, res, next) => { bump('api:' + req.ip); if (over('api:' + req.ip, 3000)) return res.status(429).json({ error: 'Too many requests. Please wait a few minutes.' }); next(); });
+app.use('/api', (req, res, next) => {
+  bump('api:' + req.ip);
+  if (over('api:' + req.ip, 3000)) return res.status(429).json({ error: 'Too many requests. Please wait a few minutes.' });
+  next();
+});
 
 /* ---------- rate limiting (in memory) ---------- */
 const bucket = new Map();
 const bump = (k, win = WIN) => { const t = Date.now(); let e = bucket.get(k); if (!e || e.r < t) { e = { n: 0, r: t + win }; bucket.set(k, e); } e.n++; };
 const over = (k, max) => { const e = bucket.get(k); return !!e && e.r > Date.now() && e.n >= max; };
 
-/* ---------- sessions (random 256-bit token, httpOnly, SameSite=Strict, idle + absolute expiry) ---------- */
+/* ---------- sessions ---------- */
 const sessions = new Map();
 const cookies = req => Object.fromEntries((req.headers.cookie || '').split(';').map(s => s.trim().split('=')).filter(a => a[0]).map(([k, ...v]) => [k, v.join('=')]));
-const setCookie = (res, name, val, ms) => res.append('Set-Cookie', `${name}=${val}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${Math.floor(ms / 1000)}${PROD ? '; Secure' : ''}`);
+const sameSite = ALLOWED_ORIGINS.size > 0 ? (PROD ? 'None' : 'Lax') : 'Strict';
+const setCookie = (res, name, val, ms) => res.append('Set-Cookie', `${name}=${val}; Path=/; HttpOnly; SameSite=${sameSite}; Max-Age=${Math.floor(ms / 1000)}${PROD || sameSite === 'None' ? '; Secure' : ''}`);
 function start(req, res, name, data, idle) {
-  const old = cookies(req)[name]; if (old) sessions.delete(old);          // no session fixation
+  const old = cookies(req)[name]; if (old) sessions.delete(old);
   const t = crypto.randomBytes(32).toString('hex'), now = Date.now();
   sessions.set(t, { ...data, name, idle, exp: now + idle, abs: now + 8 * 3600e3 });
   setCookie(res, name, t, idle);
@@ -62,15 +92,27 @@ const auth = name => (req, res, next) => {
   if (!s || s.name !== name || s.exp < now || s.abs < now) { if (t) sessions.delete(t); return res.status(401).json({ error: 'Please sign in.' }); }
   s.exp = now + s.idle; req.user = s; req.token = t; next();
 };
-setInterval(() => { const t = Date.now(); for (const [k, s] of sessions) if (s.exp < t || s.abs < t) sessions.delete(k); for (const [k, e] of bucket) if (e.r < t) bucket.delete(k); }, 60e3).unref();
+setInterval(() => {
+  const t = Date.now();
+  for (const [k, s] of sessions) if (s.exp < t || s.abs < t) sessions.delete(k);
+  for (const [k, e] of bucket) if (e.r < t) bucket.delete(k);
+}, 60e3).unref();
 
-const getSetting = k => (db.prepare('SELECT v FROM settings WHERE k=?').get(k) || {}).v;
+const getSetting = async k => ((await col().settings.findOne({ k })) || {}).v;
 const sha = s => crypto.createHash('sha256').update(String(s)).digest();
-const DUMMY = crypto.randomBytes(16).toString('hex');
 
 /* ---------- student ---------- */
-const me = u => ({ prn: u.prn, name: u.name || '', sem: u.sem, courses: COURSES.filter(c => c.sem === u.sem),
-  done: db.prepare('SELECT course FROM submissions WHERE prn=?').all(u.prn).map(r => r.course), closed: getSetting('closed') === '1' });
+async function me(u) {
+  const subs = await col().submissions.find({ prn: u.prn }, { projection: { course: 1 } }).toArray();
+  return {
+    prn: u.prn,
+    name: u.name || '',
+    sem: u.sem,
+    courses: COURSES.filter(c => c.sem === u.sem),
+    done: subs.map(r => r.course),
+    closed: (await getSetting('closed')) === '1'
+  };
+}
 
 app.post('/api/login', ah(async (req, res) => {
   const prn = String(req.body.prn || '').trim().toLowerCase().slice(0, 40);
@@ -80,55 +122,182 @@ app.post('/api/login', ah(async (req, res) => {
   if (!/^[a-z0-9._@-]{3,40}$/i.test(prn)) return res.status(400).json({ error: 'Enter a valid PRN (3 to 40 characters).' });
   if (name.length < 2) return res.status(400).json({ error: 'Enter your full name.' });
   if (!COURSES.some(c => c.sem === sem)) return res.status(400).json({ error: 'Select a valid semester.' });
-  let row = db.prepare('SELECT * FROM roster WHERE prn=?').get(prn);
+
+  const { roster } = col();
+  let row = await roster.findOne({ prn });
   if (row && row.sem !== sem) { bump('ip:' + req.ip); bump('prn:' + prn); return res.status(401).json({ error: 'PRN is registered under a different semester.' }); }
   if (!row) {
-    db.prepare("INSERT INTO roster(prn,name,sem,salt,code_hash) VALUES(?,?,?,'','')").run(prn, name, sem);
+    await roster.insertOne({ prn, name, sem, salt: '', code_hash: '' });
     row = { prn, sem };
   } else if (row.name !== name) {
-    db.prepare('UPDATE roster SET name=? WHERE prn=?').run(name, prn);
+    await roster.updateOne({ prn }, { $set: { name } });
   }
   start(req, res, 'sid', { prn: row.prn, name, sem: row.sem }, 60 * 60e3);
-  res.json(me({ prn: row.prn, name, sem: row.sem }));
+  res.json(await me({ prn: row.prn, name, sem: row.sem }));
 }));
+
+const SMTP_USER = process.env.SMTP_USER || '';
+const SMTP_PASS = process.env.SMTP_PASS || '';
+const mailTransport = SMTP_USER && SMTP_PASS
+  ? nodemailer.createTransport({
+      host: process.env.SMTP_HOST || 'smtp.office365.com',
+      port: Number(process.env.SMTP_PORT || 587),
+      secure: process.env.SMTP_SECURE === 'true',
+      auth: { user: SMTP_USER, pass: SMTP_PASS }
+    })
+  : null;
+
+async function sendOtpEmail(email, otp) {
+  if (mailTransport) {
+    await mailTransport.sendMail({
+      from: process.env.SMTP_FROM || SMTP_USER,
+      to: email,
+      subject: 'Your Course Feedback Portal OTP',
+      text: `Your one-time login code is ${otp}. It expires in 10 minutes. Do not share this code with anyone.`,
+      html: `<p>Your one-time login code for the <b>Course Feedback Portal</b> is:</p><p style="font-size:24px;font-weight:bold;letter-spacing:4px">${otp}</p><p>This code expires in 10 minutes. Do not share it with anyone.</p>`
+    });
+    log({ event: 'otp_sent_smtp', email });
+    return;
+  }
+  if (process.env.OTP_WEBHOOK_URL) {
+    const r = await fetch(process.env.OTP_WEBHOOK_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, otp, subject: 'Your Course Feedback Portal OTP' })
+    });
+    if (!r.ok) throw new Error('Email delivery failed.');
+    return;
+  }
+  if (!PROD) {
+    log({ event: 'otp_dev', email, otp });
+    return;
+  }
+  throw new Error('Outlook SMTP is not configured (set SMTP_USER and SMTP_PASS).');
+}
+
+app.post('/api/login/request-otp', ah(async (req, res) => {
+  const email = String(req.body.email || '').trim().toLowerCase().slice(0, 120);
+  const prn = String(req.body.prn || '').trim().toLowerCase().slice(0, 40);
+  const name = String(req.body.name || '').trim().replace(/\s+/g, ' ').slice(0, 80);
+  const sem = String(req.body.sem || '').trim().toUpperCase().slice(0, 10);
+
+  if (over('ip:' + req.ip, 100) || over('otp-email:' + email, 5)) {
+    return res.status(429).json({ error: 'Too many OTP requests. Try again in 15 minutes.' });
+  }
+  if (!/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(email)) return res.status(400).json({ error: 'Enter a valid email address.' });
+  if (!/^[a-z0-9._@-]{3,40}$/i.test(prn)) return res.status(400).json({ error: 'Enter a valid PRN (3 to 40 characters).' });
+  if (name.length < 2) return res.status(400).json({ error: 'Enter your full name.' });
+  if (!COURSES.some(c => c.sem === sem)) return res.status(400).json({ error: 'Select a valid semester.' });
+
+  const existing = await col().roster.findOne({ prn });
+  if (existing && existing.sem !== sem) {
+    bump('ip:' + req.ip); bump('otp-email:' + email);
+    return res.status(401).json({ error: 'PRN is registered under a different semester.' });
+  }
+
+  bump('ip:' + req.ip);
+  bump('otp-email:' + email);
+  const otp = await createOtp(email, { prn, name, sem });
+  await sendOtpEmail(email, otp);
+  res.json({ ok: true, message: 'OTP sent to your email.', ...(PROD || mailTransport ? {} : { devOtp: otp }) });
+}));
+
+app.post('/api/login/verify-otp', ah(async (req, res) => {
+  const email = String(req.body.email || '').trim().toLowerCase().slice(0, 120);
+  const otp = String(req.body.otp || '').trim();
+  if (over('ip:' + req.ip, 100) || over('otp-try:' + email, 10)) {
+    return res.status(429).json({ error: 'Too many attempts. Try again in 15 minutes.' });
+  }
+  if (!/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(email)) return res.status(400).json({ error: 'Enter a valid email address.' });
+  if (!/^\d{6}$/.test(otp)) return res.status(400).json({ error: 'Enter the 6-digit OTP.' });
+
+  const result = await verifyOtp(email, otp);
+  if (!result.ok) {
+    bump('ip:' + req.ip); bump('otp-try:' + email);
+    const msg = result.reason === 'expired'
+      ? 'OTP expired. Please request a new one.'
+      : result.reason === 'locked'
+        ? 'Too many wrong attempts. Please request a new OTP.'
+        : 'Invalid OTP.';
+    return res.status(401).json({ error: msg });
+  }
+
+  const { prn, name, sem } = result.doc;
+  const { roster } = col();
+  const row = await roster.findOne({ prn });
+  if (!row) {
+    await roster.insertOne({ prn, email, name, sem, salt: '', code_hash: '' });
+  } else {
+    await roster.updateOne({ prn }, { $set: { email, name } });
+  }
+  start(req, res, 'sid', { prn, name, sem, email }, 60 * 60e3);
+  res.json(await me({ prn, name, sem, email }));
+}));
+
 app.post('/api/logout', (req, res) => { end(req, res, 'sid'); res.json({ ok: true }); });
-// Right to delete: removes the roster entry (PRN + access code) and the record of which courses were submitted.
-// Ratings are stored with no link to the student, so they cannot be traced back or removed.
-const delAccount = db.transaction(prn => { db.prepare('DELETE FROM submissions WHERE prn=?').run(prn); db.prepare('DELETE FROM roster WHERE prn=?').run(prn); });
-app.post('/api/account/delete', auth('sid'), (req, res) => { delAccount(req.user.prn); end(req, res, 'sid'); res.json({ ok: true }); });
+
+app.post('/api/account/delete', auth('sid'), ah(async (req, res) => {
+  await delAccount(req.user.prn);
+  end(req, res, 'sid');
+  res.json({ ok: true });
+}));
+
 app.post('/api/account/change-code', auth('sid'), ah(async (req, res) => {
-  const prn = req.user.prn, cur = String(req.body.current || '').trim().toUpperCase(), nw = String(req.body.next || '').trim().toUpperCase();
+  const prn = req.user.prn;
+  const cur = String(req.body.current || '').trim().toUpperCase();
+  const nw = String(req.body.next || '').trim().toUpperCase();
   if (over('prn:' + prn, 5)) return res.status(429).json({ error: 'Too many attempts. Try again in 15 minutes.' });
-  const row = db.prepare('SELECT * FROM roster WHERE prn=?').get(prn);
-  if (!row || !crypto.timingSafeEqual(await hashCodeAsync(cur.slice(0, 32), row.salt), Buffer.from(row.code_hash, 'hex'))) { bump('prn:' + prn); return res.status(403).json({ error: 'Current access code is incorrect.' }); }
+  const row = await col().roster.findOne({ prn });
+  if (!row || !row.salt || !crypto.timingSafeEqual(await hashCodeAsync(cur.slice(0, 32), row.salt), Buffer.from(row.code_hash, 'hex'))) {
+    bump('prn:' + prn);
+    return res.status(403).json({ error: 'Current access code is incorrect.' });
+  }
   if (nw.length < 10 || nw.length > 32 || new Set(nw).size < 4) return res.status(400).json({ error: 'New access code must be 10 to 32 characters and not repetitive.' });
   if (nw === cur) return res.status(400).json({ error: 'New access code must be different from the current one.' });
   const salt = crypto.randomBytes(16).toString('hex');
-  db.prepare('UPDATE roster SET salt=?, code_hash=? WHERE prn=?').run(salt, (await hashCodeAsync(nw, salt)).toString('hex'), prn);
-  for (const [k, s] of sessions) if (s.prn === prn && k !== req.token) sessions.delete(k);   // sign out other devices
-  log({ event: 'code_changed' }); res.json({ ok: true });
+  await col().roster.updateOne({ prn }, { $set: { salt, code_hash: (await hashCodeAsync(nw, salt)).toString('hex') } });
+  for (const [k, s] of sessions) if (s.prn === prn && k !== req.token) sessions.delete(k);
+  log({ event: 'code_changed' });
+  res.json({ ok: true });
 }));
-app.get('/api/me', auth('sid'), (req, res) => res.json(me(req.user)));
 
-app.post('/api/submit', auth('sid'), (req, res) => {
-  if (getSetting('closed') === '1') return res.status(403).json({ error: 'The feedback window is closed.' });
+app.get('/api/me', auth('sid'), ah(async (req, res) => res.json(await me(req.user))));
+
+app.post('/api/submit', auth('sid'), ah(async (req, res) => {
+  if ((await getSetting('closed')) === '1') return res.status(403).json({ error: 'The feedback window is closed.' });
   const { course, answers, comment } = req.body || {};
   const c = COURSES.find(c => c.code === course && c.sem === req.user.sem);
   if (!c) return res.status(400).json({ error: 'Invalid course.' });
   if (!Array.isArray(answers) || answers.length !== NQ || !answers.every(a => Number.isInteger(a) && a >= 1 && a <= 5))
     return res.status(400).json({ error: 'Answer all questions with a rating from 1 to 5.' });
-  try { save(req.user.prn, c.code, answers, typeof comment === 'string' ? comment.trim().slice(0, 1000) : ''); }
-  catch (e) { if (String(e.code).startsWith('SQLITE_CONSTRAINT')) return res.status(409).json({ error: 'You have already submitted feedback for this course.' }); throw e; }
+  try {
+    await save(req.user.prn, c.code, answers, typeof comment === 'string' ? comment.trim().slice(0, 1000) : '');
+  } catch (e) {
+    if (e.code === 11000) return res.status(409).json({ error: 'You have already submitted feedback for this course.' });
+    throw e;
+  }
   res.json({ ok: true });
-});
+}));
 
 /* ---------- admin: aggregates only ---------- */
 const f1 = x => x.toFixed(1);
-function summary() {
-  const closed = getSetting('closed') === '1';
-  const tot = Object.fromEntries(db.prepare('SELECT sem,COUNT(*) n FROM roster GROUP BY sem').all().map(r => [r.sem, r.n]));
-  const filled = Object.fromEntries(db.prepare('SELECT course,COUNT(*) n FROM submissions GROUP BY course').all().map(r => [r.course, r.n]));
-  const byCourse = {}; for (const r of db.prepare('SELECT course,answers FROM ratings').all()) (byCourse[r.course] ||= []).push(JSON.parse(r.answers));
+async function summary() {
+  const { roster, submissions, ratings } = col();
+  const closed = (await getSetting('closed')) === '1';
+
+  const [totRows, filledRows, ratingDocs, rosterDocs, subDocs] = await Promise.all([
+    roster.aggregate([{ $group: { _id: '$sem', n: { $sum: 1 } } }]).toArray(),
+    submissions.aggregate([{ $group: { _id: '$course', n: { $sum: 1 } } }]).toArray(),
+    ratings.find({}, { projection: { course: 1, answers: 1 } }).toArray(),
+    roster.find({}, { projection: { prn: 1, name: 1, sem: 1 } }).sort({ sem: 1, prn: 1 }).toArray(),
+    submissions.find({}, { projection: { prn: 1 } }).toArray()
+  ]);
+
+  const tot = Object.fromEntries(totRows.map(r => [r._id, r.n]));
+  const filled = Object.fromEntries(filledRows.map(r => [r._id, r.n]));
+  const byCourse = {};
+  for (const r of ratingDocs) (byCourse[r.course] ||= []).push(Array.isArray(r.answers) ? r.answers : JSON.parse(r.answers));
+
   const P = [['Semester', 'Course Code', 'Course', 'Instructor', 'Total Students', 'Filled', 'Pending', 'Fill %']];
   const S = [['Semester', 'Course Code', 'Course', 'Instructor', 'Responses', ...CATS.map(c => `${c.k} ${c.name} %`), 'Overall % (weighted)']];
   for (const c of COURSES) {
@@ -137,51 +306,90 @@ function summary() {
     const hide = !closed ? 'After window closes' : n < MIN ? `Hidden (<${MIN})` : null;
     if (hide) { S.push([c.sem, c.code, c.title, c.instructor, n, ...CATS.map(() => hide), hide]); continue; }
     let overall = 0;
-    const cell = CATS.map(k => { const ix = catIdx[k.k], mean = R.reduce((s, r) => s + ix.reduce((a, i) => a + r[i], 0), 0) / (n * ix.length); overall += k.w * mean / 5; return f1(mean / 5 * 100); });
+    const cell = CATS.map(k => {
+      const ix = catIdx[k.k];
+      const mean = R.reduce((s, r) => s + ix.reduce((a, i) => a + r[i], 0), 0) / (n * ix.length);
+      overall += k.w * mean / 5;
+      return f1(mean / 5 * 100);
+    });
     S.push([c.sem, c.code, c.title, c.instructor, n, ...cell, f1(overall)]);
   }
+
   const courseCnt = {}; for (const c of COURSES) courseCnt[c.sem] = (courseCnt[c.sem] || 0) + 1;
-  const students = db.prepare('SELECT r.prn, r.name, r.sem, COUNT(s.course) AS submitted FROM roster r LEFT JOIN submissions s ON s.prn = r.prn GROUP BY r.prn ORDER BY r.sem, r.prn').all()
-    .map(r => [r.prn, r.name || '\u2014', r.sem, `${r.submitted} / ${courseCnt[r.sem] || 0}`, r.submitted >= (courseCnt[r.sem] || 0) && (courseCnt[r.sem] || 0) > 0 ? 'Completed' : r.submitted > 0 ? 'In progress' : 'Not started']);
+  const subCounts = {}; for (const s of subDocs) subCounts[s.prn] = (subCounts[s.prn] || 0) + 1;
+  const students = rosterDocs.map(r => {
+    const submitted = subCounts[r.prn] || 0;
+    const totalCourses = courseCnt[r.sem] || 0;
+    const status = submitted >= totalCourses && totalCourses > 0 ? 'Completed' : submitted > 0 ? 'In progress' : 'Not started';
+    return [r.prn, r.name || '\u2014', r.sem, `${submitted} / ${totalCourses}`, status];
+  });
   const ST = [['PRN', 'Name', 'Semester', 'Submitted', 'Status'], ...students];
   return { closed, min: MIN, roster: Object.values(tot).reduce((a, b) => a + b, 0), P, S, ST };
 }
+
 app.post('/api/admin/login', (req, res) => {
   if (over('adm:' + req.ip, 5) || over('adm:all', 30)) return res.status(429).json({ error: 'Too many attempts. Try again in 15 minutes.' });
-  if (!crypto.timingSafeEqual(sha(req.body.password || ''), sha(ADMIN_PW))) { bump('adm:' + req.ip); bump('adm:all'); log({ event: 'admin_login', ok: false }); return res.status(401).json({ error: 'Wrong password.' }); }
-  start(req, res, 'asid', { admin: true }, 20 * 60e3); log({ event: 'admin_login', ok: true });
+  if (!crypto.timingSafeEqual(sha(req.body.password || ''), sha(ADMIN_PW))) {
+    bump('adm:' + req.ip); bump('adm:all'); log({ event: 'admin_login', ok: false });
+    return res.status(401).json({ error: 'Wrong password.' });
+  }
+  start(req, res, 'asid', { admin: true }, 20 * 60e3);
+  log({ event: 'admin_login', ok: true });
   res.json({ ok: true });
 });
+
 app.post('/api/admin/logout', (req, res) => { end(req, res, 'asid'); res.json({ ok: true }); });
-app.get('/api/admin/summary', auth('asid'), (req, res) => res.json(summary()));
-app.post('/api/admin/reset-code', auth('asid'), (req, res) => {
+app.get('/api/admin/summary', auth('asid'), ah(async (req, res) => res.json(await summary())));
+
+app.post('/api/admin/reset-code', auth('asid'), ah(async (req, res) => {
   const prn = String(req.body.prn || '').trim().toLowerCase().slice(0, 40);
-  if (!db.prepare('SELECT 1 FROM roster WHERE prn=?').get(prn)) return res.status(404).json({ error: 'No student with that PRN in the roster.' });
+  const { roster } = col();
+  if (!(await roster.findOne({ prn }, { projection: { _id: 1 } }))) return res.status(404).json({ error: 'No student with that PRN in the roster.' });
   const code = newCode(), salt = crypto.randomBytes(16).toString('hex');
-  db.prepare('UPDATE roster SET salt=?, code_hash=? WHERE prn=?').run(salt, hashCode(code, salt).toString('hex'), prn);
-  for (const [k, s] of sessions) if (s.prn === prn) sessions.delete(k);   // old code stops working immediately
-  bucket.delete('prn:' + prn);                                           // clears any lockout
-  log({ event: 'admin_reset_code', prn }); res.json({ prn, code });
-});
-app.post('/api/admin/close', auth('asid'), (req, res) => { db.prepare("INSERT OR REPLACE INTO settings(k,v) VALUES('closed','1')").run(); log({ event: 'window_closed' }); res.json({ ok: true }); });
+  await roster.updateOne({ prn }, { $set: { salt, code_hash: (await hashCodeAsync(code, salt)).toString('hex') } });
+  for (const [k, s] of sessions) if (s.prn === prn) sessions.delete(k);
+  bucket.delete('prn:' + prn);
+  log({ event: 'admin_reset_code', prn });
+  res.json({ prn, code });
+}));
+
+app.post('/api/admin/close', auth('asid'), ah(async (req, res) => {
+  await col().settings.updateOne({ k: 'closed' }, { $set: { k: 'closed', v: '1' } }, { upsert: true });
+  log({ event: 'window_closed' });
+  res.json({ ok: true });
+}));
+
 const csvCell = v => { v = String(v); if (/^[=+@]/.test(v)) v = "'" + v; return `"${v.replace(/"/g, '""')}"`; };
 const sendCsv = (res, name, T) => { res.set({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${name}"` }); res.send(T.map(r => r.map(csvCell).join(',')).join('\r\n')); };
-const filterSem = (T, col, sem) => sem ? [T[0], ...T.slice(1).filter(r => r[col] === sem)] : T;
-const semParam = req => {
-  const s = String(req.query.sem || '').trim().toUpperCase();
-  return COURSES.some(c => c.sem === s) ? s : '';
-};
-app.get('/api/admin/participation.csv', auth('asid'), (req, res) => { const s = semParam(req); sendCsv(res, s ? `participation-sem-${s}.csv` : 'participation.csv', filterSem(summary().P, 0, s)); });
-app.get('/api/admin/rating_summary.csv', auth('asid'), (req, res) => { const s = semParam(req); sendCsv(res, s ? `rating_summary-sem-${s}.csv` : 'rating_summary.csv', filterSem(summary().S, 0, s)); });
-app.get('/api/admin/students.csv', auth('asid'), (req, res) => { const s = semParam(req); sendCsv(res, s ? `students-sem-${s}.csv` : 'students.csv', filterSem(summary().ST, 2, s)); });
+const filterSem = (T, colIdx, sem) => sem ? [T[0], ...T.slice(1).filter(r => r[colIdx] === sem)] : T;
+const semParam = req => { const s = String(req.query.sem || '').trim().toUpperCase(); return COURSES.some(c => c.sem === s) ? s : ''; };
+
+app.get('/api/admin/participation.csv', auth('asid'), ah(async (req, res) => { const s = semParam(req); sendCsv(res, s ? `participation-sem-${s}.csv` : 'participation.csv', filterSem((await summary()).P, 0, s)); }));
+app.get('/api/admin/rating_summary.csv', auth('asid'), ah(async (req, res) => { const s = semParam(req); sendCsv(res, s ? `rating_summary-sem-${s}.csv` : 'rating_summary.csv', filterSem((await summary()).S, 0, s)); }));
+app.get('/api/admin/students.csv', auth('asid'), ah(async (req, res) => { const s = semParam(req); sendCsv(res, s ? `students-sem-${s}.csv` : 'students.csv', filterSem((await summary()).ST, 2, s)); }));
 
 /* ---------- static + errors ---------- */
-app.get('/healthz', (req, res) => { try { db.prepare('SELECT 1').get(); res.json({ ok: true }); } catch (e) { res.status(503).json({ ok: false }); } });
+app.get('/healthz', ah(async (req, res) => {
+  try { await col().settings.findOne({}); res.json({ ok: true }); }
+  catch (e) { res.status(503).json({ ok: false }); }
+}));
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found.' }));
 app.use(express.static(path.join(__dirname, 'public'), { dotfiles: 'ignore', index: 'index.html', extensions: ['html'] }));
 app.use((req, res) => res.status(404).sendFile(path.join(__dirname, 'public', '404.html')));
-app.use((err, req, res, next) => { if (err.type === 'entity.parse.failed' || err.type === 'entity.too.large') return res.status(400).json({ error: 'Bad request.' }); const id = crypto.randomBytes(4).toString('hex'); console.error(JSON.stringify({ ref: id, time: new Date().toISOString(), method: req.method, path: req.path, error: err.message })); res.status(500).json({ error: `Something went wrong on our side (ref ${id}). Please try again, or tell the department office this reference.` }); });
+app.use((err, req, res, next) => {
+  if (err.type === 'entity.parse.failed' || err.type === 'entity.too.large') return res.status(400).json({ error: 'Bad request.' });
+  const id = crypto.randomBytes(4).toString('hex');
+  console.error(JSON.stringify({ ref: id, time: new Date().toISOString(), method: req.method, path: req.path, error: err.message }));
+  res.status(500).json({ error: `Something went wrong on our side (ref ${id}). Please try again, or tell the department office this reference.` });
+});
 process.on('unhandledRejection', e => console.error(JSON.stringify({ unhandled: String(e && e.message || e) })));
-backup().catch(e => console.error('Backup failed: ' + e.message));
-setInterval(() => backup().catch(e => console.error('Backup failed: ' + e.message)), 24 * 3600e3).unref();
-const srv = app.listen(process.env.PORT === undefined ? 3000 : +process.env.PORT, () => console.log('Feedback portal running on port ' + srv.address().port));
+
+connect().then(() => {
+  backup().catch(e => console.error('Backup failed: ' + e.message));
+  setInterval(() => backup().catch(e => console.error('Backup failed: ' + e.message)), 24 * 3600e3).unref();
+  const port = process.env.PORT === undefined ? 3000 : +process.env.PORT;
+  const srv = app.listen(port, () => console.log('Feedback portal running on port ' + srv.address().port));
+}).catch(err => {
+  console.error('Failed to connect to MongoDB:', err.message);
+  process.exit(1);
+});

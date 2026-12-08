@@ -4,9 +4,12 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
+    "dev": "node --env-file=.env server.js",
+    "dev:client": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
     "import": "node import-roster.js",
     "backup": "node backup.js",
-    "dev": "node --env-file=.env server.js",
     "migrate": "node migrate.js",
     "seed": "node seed.js",
     "test": "node --test \"test/*.test.js\"",
@@ -15,14 +18,20 @@
   },
   "dependencies": {
     "better-sqlite3": "^13.2.0",
-    "express": "^5.3.0"
+    "express": "^5.3.0",
+    "mongodb": "^7.10.0",
+    "nodemailer": "^10.6.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "private": true,
   "engines": {
     "node": ">=22"
   },
   "devDependencies": {
+    "@vitejs/plugin-react": "^6.3.1",
     "axe-core": "^4.14.1",
-    "playwright-core": "^1.65.2"
+    "playwright-core": "^1.65.2",
+    "vite": "^8.4.1"
   }
 }
