@@ -25,7 +25,7 @@ function renderStudent() {
      <label class="f">Semester<select id="sem"><option value="">Select semester</option><option value="III">Semester III</option><option value="V">Semester V</option></select></label>
      <div class="notice">Your PRN and name are used only to identify your semester and stop duplicate submissions. They are never stored with your ratings.</div>
      <button class="btn pri" id="go1">Sign in</button><div id="e1" class="err" role="alert"></div>
-     <p class="note" style="margin-top:14px">By signing in you accept the <a href="/terms">Terms</a> and <a href="/privacy">Privacy Policy</a>.</p></div>`;
+     <p class="note" style="margin-top:14px">By signing in you accept the <a href="terms.html">Terms</a> and <a href="privacy.html">Privacy Policy</a>.</p></div>`;
     const go = async () => {
       const prn = $('prn').value.trim(), name = $('name').value.trim(), sem = $('sem').value, e1 = $('e1');
       $('prn').removeAttribute('aria-invalid'); $('name').removeAttribute('aria-invalid'); $('sem').removeAttribute('aria-invalid');
@@ -183,7 +183,7 @@ async function renderAdmin(msg) {
 
 (async () => {
   $('student').innerHTML = '<div class="panel loading">Loading\u2026</div>';
-  try { QS = await (await fetch('/questions.json')).json(); } catch (e) { $('student').innerHTML = '<div class="panel err">Could not load the form. Check your connection and refresh the page.</div>'; return; }
+  try { QS = await (await fetch('questions.json')).json(); } catch (e) { $('student').innerHTML = '<div class="panel err">Could not load the form. Check your connection and refresh the page.</div>'; return; }
   try { ME = await api('/api/me'); } catch (e) {}
   renderStudent();
 })();
