@@ -10,6 +10,7 @@
     "preview": "vite preview",
     "import": "node import-roster.js",
     "import:sem3": "node import-roster.js roster-sem3.csv",
+    "import:sem5": "node import-roster.js roster-sem5.csv",
     "backup": "node backup.js",
     "migrate": "node migrate.js",
     "seed": "node seed.js",

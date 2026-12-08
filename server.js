@@ -388,10 +388,10 @@ app.use((err, req, res, next) => {
 });
 process.on('unhandledRejection', e => console.error(JSON.stringify({ unhandled: String(e && e.message || e) })));
 
-async function seedDefaultRoster() {
+async function seedRosterCsv(settingKey, filename) {
   const { settings, roster } = col();
-  if ((await settings.findOne({ k: 'sem3_roster_imported' }))?.v === '1') return;
-  const csvPath = path.join(__dirname, 'roster-sem3.csv');
+  if ((await settings.findOne({ k: settingKey }))?.v === '1') return;
+  const csvPath = path.join(__dirname, filename);
   if (!fs.existsSync(csvPath)) return;
   const lines = fs.readFileSync(csvPath, 'utf8').split(/\r?\n/).map(l => l.trim()).filter(Boolean).slice(1);
   for (const l of lines) {
@@ -406,8 +406,13 @@ async function seedDefaultRoster() {
       { upsert: true }
     );
   }
-  await settings.updateOne({ k: 'sem3_roster_imported' }, { $set: { k: 'sem3_roster_imported', v: '1' } }, { upsert: true });
-  log({ event: 'sem3_roster_seeded', count: lines.length });
+  await settings.updateOne({ k: settingKey }, { $set: { k: settingKey, v: '1' } }, { upsert: true });
+  log({ event: settingKey, count: lines.length });
+}
+
+async function seedDefaultRoster() {
+  await seedRosterCsv('sem3_roster_imported', 'roster-sem3.csv');
+  await seedRosterCsv('sem5_roster_imported', 'roster-sem5.csv');
 }
 
 connect().then(async () => {
