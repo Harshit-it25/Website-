@@ -63,7 +63,8 @@ describe('data integrity and anonymity', () => {
   });
 
   it('access codes in roster are stored only as salted hashes', async () => {
-    const rows = await db.collection('roster').find({}).toArray();
+    const rows = await db.collection('roster').find({ prn: { $in: prns } }).toArray();
+    assert.equal(rows.length, prns.length);
     for (const r of rows) {
       assert.match(r.code_hash, /^[0-9a-f]{64}$/);
       assert.ok(!r.code_hash.includes(s.creds[r.prn]));

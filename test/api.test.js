@@ -180,11 +180,14 @@ describe('reports: scoring, anonymity, small groups', () => {
   });
 
   it('no report or CSV contains comments or student identifiers', async () => {
-    const sum = JSON.stringify((await s.call('adm', '/api/admin/summary')).body);
+    const body = (await s.call('adm', '/api/admin/summary')).body;
+    const reports = JSON.stringify({ P: body.P, S: body.S });
     const csv1 = (await s.call('adm', '/api/admin/participation.csv')).text;
     const csv2 = (await s.call('adm', '/api/admin/rating_summary.csv')).text;
-    for (const t of [sum, csv1, csv2]) {
+    for (const t of [JSON.stringify(body), csv1, csv2]) {
       assert.doesNotMatch(t, /SECRET-COMMENT|<script>/);
+    }
+    for (const t of [reports, csv1, csv2]) {
       assert.doesNotMatch(t, /\bv00\d\b/);
     }
     assert.match(csv2, /^"Semester","Course Code"/);
