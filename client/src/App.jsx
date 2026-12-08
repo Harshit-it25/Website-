@@ -73,7 +73,7 @@ export default function App() {
 
       <footer>
         MIT Vishwaprayaag University, Solapur &middot; <a href="privacy.html">Privacy</a> &middot; <a href="terms.html">Terms</a>
-        <div className="credits">Credits: Harshit Ranbhare B.Tech(IT) &middot; Ajinkya Supate B.Tech(IT)</div>
+        <div className="credits">Credits: Harshit Ranbhare B.Tech(IT) &middot; Ajinkya Supate B.Tech(IT) &middot; Amol Lange B.Tech(IT)</div>
       </footer>
     </>
   );

@@ -49,9 +49,16 @@ export default function AdminView() {
   const [loadErr, setLoadErr] = useState('');
   const [loading, setLoading] = useState(true);
 
+  const [adminId, setAdminId] = useState('');
   const [password, setPassword] = useState('');
   const [loginErr, setLoginErr] = useState('');
   const [signingIn, setSigningIn] = useState(false);
+
+  const [curPw, setCurPw] = useState('');
+  const [newPw, setNewPw] = useState('');
+  const [confirmPw, setConfirmPw] = useState('');
+  const [pwMsg, setPwMsg] = useState(null);
+  const [changingPw, setChangingPw] = useState(false);
 
   const [resetPrn, setResetPrn] = useState('');
   const [resetOut, setResetOut] = useState(null);
@@ -84,16 +91,39 @@ export default function AdminView() {
 
   async function handleAdminLogin(e) {
     e.preventDefault();
+    const id = adminId.trim();
+    if (!id) { setLoginErr('Enter your admin ID.'); return; }
     setSigningIn(true);
     setLoginErr('');
     try {
-      await api('/api/admin/login', { password });
+      await api('/api/admin/login', { id, password });
       setPassword('');
       await loadSummary();
     } catch (ex) {
       setLoginErr(ex.message);
     } finally {
       setSigningIn(false);
+    }
+  }
+
+  async function handleChangePassword(e) {
+    e.preventDefault();
+    if (!curPw) { setPwMsg({ error: 'Enter your current password.' }); return; }
+    if (newPw.length < 12) { setPwMsg({ error: 'New password must be at least 12 characters.' }); return; }
+    if (newPw !== confirmPw) { setPwMsg({ error: 'New passwords do not match.' }); return; }
+    setChangingPw(true);
+    setPwMsg(null);
+    try {
+      await api('/api/admin/change-password', { current: curPw, next: newPw });
+      setCurPw('');
+      setNewPw('');
+      setConfirmPw('');
+      setPwMsg({ ok: 'Admin password updated.' });
+    } catch (ex) {
+      if (ex.status === 401) return loadSummary('Your session expired. Please sign in again.');
+      setPwMsg({ error: ex.message });
+    } finally {
+      setChangingPw(false);
     }
   }
 
@@ -133,6 +163,17 @@ export default function AdminView() {
       <form className="panel narrow" onSubmit={handleAdminLogin}>
         <h2>Admin sign in</h2>
         {loginMsg && <div className="notice">{loginMsg}</div>}
+        <label className="f">
+          Admin ID
+          <input
+            id="aid"
+            type="text"
+            autoComplete="username"
+            autoCapitalize="off"
+            value={adminId}
+            onChange={e => setAdminId(e.target.value)}
+          />
+        </label>
         <label className="f">
           Password
           <input
@@ -178,7 +219,7 @@ export default function AdminView() {
   return (
     <>
       <div className="who">
-        Signed in as admin
+        Signed in as admin ({data.adminId || 'admin'})
         <a href="#" id="aout" onClick={handleLogout}>Sign out</a>
       </div>
 
@@ -377,6 +418,42 @@ export default function AdminView() {
         </div>
         <CsvRow base="/api/admin/students.csv" label="Download students CSV (All)" sems={sems} />
       </div>
+
+      <form className="panel" onSubmit={handleChangePassword}>
+        <h2>Change admin password</h2>
+        <label className="f" style={{ maxWidth: 360 }}>
+          Current password
+          <input
+            type="password"
+            autoComplete="current-password"
+            value={curPw}
+            onChange={e => setCurPw(e.target.value)}
+          />
+        </label>
+        <label className="f" style={{ maxWidth: 360 }}>
+          New password (min 12 characters)
+          <input
+            type="password"
+            autoComplete="new-password"
+            value={newPw}
+            onChange={e => setNewPw(e.target.value)}
+          />
+        </label>
+        <label className="f" style={{ maxWidth: 360 }}>
+          Confirm new password
+          <input
+            type="password"
+            autoComplete="new-password"
+            value={confirmPw}
+            onChange={e => setConfirmPw(e.target.value)}
+          />
+        </label>
+        <button className="btn" type="submit" disabled={changingPw}>
+          {changingPw ? 'Updating\u2026' : 'Change password'}
+        </button>
+        {pwMsg?.error && <div className="err" role="alert">{pwMsg.error}</div>}
+        {pwMsg?.ok && <div className="notice" style={{ marginTop: 10 }}>{pwMsg.ok}</div>}
+      </form>
     </>
   );
 }

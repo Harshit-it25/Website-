@@ -8,6 +8,7 @@ const COURSES = require('./courses.json');
 const { cats: CATS, q: QS } = require('./public/questions.json');
 
 const PROD = process.env.NODE_ENV === 'production';
+const ADMIN_ID = (process.env.ADMIN_ID || 'admin').trim().toLowerCase();
 const ADMIN_PW = process.env.ADMIN_PASSWORD || '';
 if (ADMIN_PW.length < 12) { console.error('Set ADMIN_PASSWORD (at least 12 characters).'); process.exit(1); }
 const MIN = 5, NQ = QS.length, WIN = 15 * 60e3;
@@ -100,6 +101,20 @@ setInterval(() => {
 
 const getSetting = async k => ((await col().settings.findOne({ k })) || {}).v;
 const sha = s => crypto.createHash('sha256').update(String(s)).digest();
+
+async function getAdminAuth() {
+  const { settings } = col();
+  const doc = await settings.findOne({ k: 'admin_auth' });
+  if (doc && doc.salt && doc.hash) return doc;
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = (await hashCodeAsync(ADMIN_PW, salt)).toString('hex');
+  await settings.updateOne(
+    { k: 'admin_auth' },
+    { $setOnInsert: { k: 'admin_auth', id: ADMIN_ID, salt, hash } },
+    { upsert: true }
+  );
+  return settings.findOne({ k: 'admin_auth' });
+}
 
 /* ---------- student ---------- */
 async function me(u) {
@@ -302,19 +317,48 @@ async function summary() {
     return [r.prn, r.name || '\u2014', r.sem, `${submitted} / ${totalCourses}`, status];
   });
   const ST = [['PRN', 'Name', 'Semester', 'Submitted', 'Status'], ...students];
-  return { closed, min: MIN, roster: Object.values(tot).reduce((a, b) => a + b, 0), P, S, ST };
+  return { adminId: ADMIN_ID, closed, min: MIN, roster: Object.values(tot).reduce((a, b) => a + b, 0), P, S, ST };
 }
 
-app.post('/api/admin/login', (req, res) => {
+app.post('/api/admin/login', ah(async (req, res) => {
   if (over('adm:' + req.ip, 5) || over('adm:all', 30)) return res.status(429).json({ error: 'Too many attempts. Try again in 15 minutes.' });
-  if (!crypto.timingSafeEqual(sha(req.body.password || ''), sha(ADMIN_PW))) {
+  const id = String(req.body.id || '').trim().toLowerCase();
+  const pw = String(req.body.password || '');
+  const adm = await getAdminAuth();
+  const idOk = id.length > 0 && crypto.timingSafeEqual(sha(id), sha(ADMIN_ID));
+  const pwHash = await hashCodeAsync(pw.slice(0, 128), adm.salt);
+  const expected = Buffer.from(adm.hash, 'hex');
+  const pwOk = pwHash.length === expected.length && crypto.timingSafeEqual(pwHash, expected);
+  if (!idOk || !pwOk) {
     bump('adm:' + req.ip); bump('adm:all'); log({ event: 'admin_login', ok: false });
-    return res.status(401).json({ error: 'Wrong password.' });
+    return res.status(401).json({ error: 'Invalid admin ID or password.' });
   }
-  start(req, res, 'asid', { admin: true }, 20 * 60e3);
+  start(req, res, 'asid', { admin: true, id: ADMIN_ID }, 20 * 60e3);
   log({ event: 'admin_login', ok: true });
   res.json({ ok: true });
-});
+}));
+
+app.post('/api/admin/change-password', auth('asid'), ah(async (req, res) => {
+  const cur = String(req.body.current || '');
+  const nw = String(req.body.next || '');
+  if (!cur) return res.status(400).json({ error: 'Enter your current password.' });
+  if (nw.length < 12 || nw.length > 128) return res.status(400).json({ error: 'New password must be 12 to 128 characters.' });
+  if (nw === cur) return res.status(400).json({ error: 'New password must be different from the current password.' });
+
+  const adm = await getAdminAuth();
+  const curHash = await hashCodeAsync(cur.slice(0, 128), adm.salt);
+  const expected = Buffer.from(adm.hash, 'hex');
+  if (curHash.length !== expected.length || !crypto.timingSafeEqual(curHash, expected)) {
+    return res.status(403).json({ error: 'Current password is incorrect.' });
+  }
+
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = (await hashCodeAsync(nw, salt)).toString('hex');
+  await col().settings.updateOne({ k: 'admin_auth' }, { $set: { id: ADMIN_ID, salt, hash } }, { upsert: true });
+  for (const [k, s] of sessions) if (s.name === 'asid' && k !== req.token) sessions.delete(k);
+  log({ event: 'admin_password_changed' });
+  res.json({ ok: true });
+}));
 
 app.post('/api/admin/logout', (req, res) => { end(req, res, 'asid'); res.json({ ok: true }); });
 app.get('/api/admin/summary', auth('asid'), ah(async (req, res) => res.json(await summary())));
