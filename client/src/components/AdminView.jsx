@@ -69,9 +69,6 @@ export default function AdminView() {
   const [smtpMsg, setSmtpMsg] = useState(null);
   const [savingSmtp, setSavingSmtp] = useState(false);
 
-  const [resetPrn, setResetPrn] = useState('');
-  const [resetOut, setResetOut] = useState(null);
-  const [resetting, setResetting] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
   const [studentFilter, setStudentFilter] = useState('');
 
@@ -172,22 +169,6 @@ export default function AdminView() {
     e.preventDefault();
     try { await api('/api/admin/logout', {}); } catch {}
     await loadSummary();
-  }
-
-  async function handleResetCode() {
-    const prn = resetPrn.trim();
-    if (!prn) { setResetOut({ error: 'Enter a PRN.' }); return; }
-    setResetting(true);
-    try {
-      const r = await api('/api/admin/reset-code', { prn });
-      setResetOut({ prn: r.prn, code: r.code });
-      setResetPrn('');
-    } catch (ex) {
-      if (ex.status === 401) return loadSummary('Your session expired. Please sign in again.');
-      setResetOut({ error: ex.message });
-    } finally {
-      setResetting(false);
-    }
   }
 
   async function handleCloseWindow() {
@@ -303,29 +284,6 @@ export default function AdminView() {
             </div>
           </>
         )}
-      </div>
-
-      <div className="panel">
-        <h2>Reset a student access code</h2>
-        <div className="row2">
-          <label className="f">
-            PRN
-            <input id="rp" maxLength={40} autoComplete="off" value={resetPrn} onChange={e => setResetPrn(e.target.value)} />
-          </label>
-          <button className="btn" id="rb" disabled={resetting} onClick={handleResetCode}>Reset code</button>
-        </div>
-        <div id="ro" role="alert">
-          {resetOut?.error && <span className="err">{resetOut.error}</span>}
-          {resetOut?.code && (
-            <div className="notice">
-              New access code for <b>{resetOut.prn}</b> (shown once, share it privately):<br />
-              <span className="code">{resetOut.code}</span>
-            </div>
-          )}
-        </div>
-        <p className="note">
-          Use this when a student loses their code or is locked out. The old code stops working immediately. The new code is shown once.
-        </p>
       </div>
 
       <div className="panel">

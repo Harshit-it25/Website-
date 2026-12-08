@@ -398,18 +398,6 @@ app.post('/api/admin/smtp', auth('asid'), ah(async (req, res) => {
 app.post('/api/admin/logout', (req, res) => { end(req, res, 'asid'); res.json({ ok: true }); });
 app.get('/api/admin/summary', auth('asid'), ah(async (req, res) => res.json(await summary())));
 
-app.post('/api/admin/reset-code', auth('asid'), ah(async (req, res) => {
-  const prn = String(req.body.prn || '').trim().toLowerCase().slice(0, 40);
-  const { roster } = col();
-  if (!(await roster.findOne({ prn }, { projection: { _id: 1 } }))) return res.status(404).json({ error: 'No student with that PRN in the roster.' });
-  const code = newCode(), salt = crypto.randomBytes(16).toString('hex');
-  await roster.updateOne({ prn }, { $set: { salt, code_hash: (await hashCodeAsync(code, salt)).toString('hex') } });
-  for (const [k, s] of sessions) if (s.prn === prn) sessions.delete(k);
-  bucket.delete('prn:' + prn);
-  log({ event: 'admin_reset_code', prn });
-  res.json({ prn, code });
-}));
-
 app.post('/api/admin/close', auth('asid'), ah(async (req, res) => {
   await col().settings.updateOne({ k: 'closed' }, { $set: { k: 'closed', v: '1' } }, { upsert: true });
   log({ event: 'window_closed' });

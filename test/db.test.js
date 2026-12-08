@@ -95,15 +95,6 @@ describe('data integrity and anonymity', () => {
     assert.equal(await db.collection('submissions').countDocuments({ prn: 'v003' }), 0);
     assert.equal(await db.collection('ratings').countDocuments(), r0);
   });
-
-  it('resetting a code changes both the salt and the hash', async () => {
-    const a = await db.collection('roster').findOne({ prn: 'v004' });
-    await adminLogin(s);
-    assert.equal((await s.call('adm', '/api/admin/reset-code', { prn: 'v004' })).status, 200);
-    const b = await db.collection('roster').findOne({ prn: 'v004' });
-    assert.notEqual(a.salt, b.salt);
-    assert.notEqual(a.code_hash, b.code_hash);
-  });
 });
 
 describe('backups and seeding', () => {

@@ -16,7 +16,6 @@ describe('authentication and authorization', () => {
       ['/api/submit', {}],
       ['/api/account/delete', {}],
       ['/api/admin/summary'],
-      ['/api/admin/reset-code', {}],
       ['/api/admin/close', {}],
       ['/api/admin/change-password', {}],
       ['/api/admin/participation.csv'],
@@ -45,7 +44,7 @@ describe('authentication and authorization', () => {
 
   it('a student session cannot open admin routes', async () => {
     assert.equal((await s.call(V(1), '/api/admin/summary')).status, 401);
-    assert.equal((await s.call(V(1), '/api/admin/reset-code', { prn: V(2) })).status, 401);
+    assert.equal((await s.call(V(1), '/api/admin/smtp')).status, 401);
   });
 
   it('wrong admin ID or password is rejected, right one accepted', async () => {
@@ -201,12 +200,7 @@ describe('reports: scoring, anonymity, small groups', () => {
 });
 
 describe('account management', () => {
-  it('admin can reset a code and change admin password', async () => {
-    assert.equal((await s.call('adm', '/api/admin/reset-code', { prn: 'nobody' })).status, 404);
-    const r = await s.call('adm', '/api/admin/reset-code', { prn: V(8) });
-    assert.equal(r.body.code.length, 10);
-    assert.notEqual(r.body.code, s.creds[V(8)]);
-
+  it('admin can change admin password', async () => {
     const newAdminPw = 'new-admin-passphrase-1234';
     assert.equal((await s.call('adm', '/api/admin/change-password', { current: 'wrong-pass', next: newAdminPw })).status, 403);
     assert.equal((await s.call('adm', '/api/admin/change-password', { current: ADMIN_PW, next: newAdminPw })).status, 200);
