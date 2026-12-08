@@ -1,5 +1,6 @@
 'use strict';
 const express = require('express');
+const fs = require('fs');
 const crypto = require('crypto');
 const path = require('path');
 const nodemailer = require('nodemailer');
@@ -406,7 +407,30 @@ app.use((err, req, res, next) => {
 });
 process.on('unhandledRejection', e => console.error(JSON.stringify({ unhandled: String(e && e.message || e) })));
 
-connect().then(() => {
+async function seedDefaultRoster() {
+  const { settings, roster } = col();
+  if ((await settings.findOne({ k: 'sem3_roster_imported' }))?.v === '1') return;
+  const csvPath = path.join(__dirname, 'roster-sem3.csv');
+  if (!fs.existsSync(csvPath)) return;
+  const lines = fs.readFileSync(csvPath, 'utf8').split(/\r?\n/).map(l => l.trim()).filter(Boolean).slice(1);
+  for (const l of lines) {
+    const [rawPrn, rawName, rawSem] = l.split(',').map(x => x.trim());
+    const prn = (rawPrn || '').toLowerCase();
+    const name = (rawName || '').replace(/\s+/g, ' ').slice(0, 80);
+    const sem = (rawSem || '').toUpperCase();
+    if (!prn || !sem) continue;
+    await roster.updateOne(
+      { prn },
+      { $setOnInsert: { prn, name, sem, salt: '', code_hash: '' } },
+      { upsert: true }
+    );
+  }
+  await settings.updateOne({ k: 'sem3_roster_imported' }, { $set: { k: 'sem3_roster_imported', v: '1' } }, { upsert: true });
+  log({ event: 'sem3_roster_seeded', count: lines.length });
+}
+
+connect().then(async () => {
+  await seedDefaultRoster();
   backup().catch(e => console.error('Backup failed: ' + e.message));
   setInterval(() => backup().catch(e => console.error('Backup failed: ' + e.message)), 24 * 3600e3).unref();
   const port = process.env.PORT === undefined ? 3000 : +process.env.PORT;
