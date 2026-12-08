@@ -72,6 +72,8 @@ export default function AdminView() {
   const [confirmClose, setConfirmClose] = useState(false);
   const [confirmReopen, setConfirmReopen] = useState(false);
   const [studentFilter, setStudentFilter] = useState('');
+  const [semFilter, setSemFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
 
   const loadSummary = useCallback(async (msg = '') => {
     setLoading(true);
@@ -243,7 +245,12 @@ export default function AdminView() {
     : `Responses collected (dashed line = ${data.min} minimum to publish)`;
 
   const q = studentFilter.trim().toLowerCase();
-  const studentRows = (data.ST || []).slice(1).filter(r => !q || r.some(v => String(v).toLowerCase().includes(q)));
+  const allStudents = (data.ST || []).slice(1);
+  const studentRows = allStudents.filter(r =>
+    (!semFilter || r[2] === semFilter) &&
+    (!statusFilter || r[4] === statusFilter) &&
+    (!q || r.some(v => String(v).toLowerCase().includes(q)))
+  );
 
   return (
     <>
@@ -419,17 +426,44 @@ export default function AdminView() {
       </div>
 
       <div className="panel">
-        <h2>3. Students <span>{Math.max(0, (data.ST || []).length - 1)} on roster</span></h2>
-        <label className="f" style={{ maxWidth: 320, marginBottom: 10 }}>
-          Filter students
-          <input
-            id="sf"
-            placeholder="Search by PRN, name, semester, or status"
-            autoComplete="off"
-            value={studentFilter}
-            onChange={e => setStudentFilter(e.target.value)}
-          />
-        </label>
+        <h2>3. Students <span>Showing {studentRows.length} of {allStudents.length} on roster</span></h2>
+        <div className="row2" style={{ alignItems: 'end', marginBottom: 10, flexWrap: 'wrap', gap: 10 }}>
+          <label className="f" style={{ maxWidth: 280, marginBottom: 0 }}>
+            Search
+            <input
+              id="sf"
+              placeholder="Search by PRN or name"
+              autoComplete="off"
+              value={studentFilter}
+              onChange={e => setStudentFilter(e.target.value)}
+            />
+          </label>
+          <label className="f" style={{ maxWidth: 180, marginBottom: 0 }}>
+            Semester
+            <select id="ssem" value={semFilter} onChange={e => setSemFilter(e.target.value)}>
+              <option value="">All semesters</option>
+              {sems.map(m => <option key={m} value={m}>Semester {m}</option>)}
+            </select>
+          </label>
+          <label className="f" style={{ maxWidth: 180, marginBottom: 0 }}>
+            Status
+            <select id="sstat" value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>
+              <option value="">All statuses</option>
+              <option value="Completed">Completed</option>
+              <option value="In progress">In progress</option>
+              <option value="Not started">Not started</option>
+            </select>
+          </label>
+          {(studentFilter || semFilter || statusFilter) && (
+            <button
+              type="button"
+              className="btn"
+              onClick={() => { setStudentFilter(''); setSemFilter(''); setStatusFilter(''); }}
+            >
+              Clear
+            </button>
+          )}
+        </div>
         <div id="stbl">
           {studentRows.length ? (
             <DataTable rows={[data.ST[0], ...studentRows]} label="Student list" />
