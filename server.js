@@ -130,21 +130,36 @@ async function me(u) {
   };
 }
 
-const SMTP_USER = process.env.SMTP_USER || '';
-const SMTP_PASS = process.env.SMTP_PASS || '';
-const mailTransport = SMTP_USER && SMTP_PASS
-  ? nodemailer.createTransport({
-      host: process.env.SMTP_HOST || 'smtp.office365.com',
-      port: Number(process.env.SMTP_PORT || 587),
-      secure: process.env.SMTP_SECURE === 'true',
-      auth: { user: SMTP_USER, pass: SMTP_PASS }
-    })
-  : null;
+async function getSmtpConfig() {
+  const doc = await col().settings.findOne({ k: 'smtp_config' });
+  const envUser = process.env.SMTP_USER || '';
+  const envPass = process.env.SMTP_PASS || '';
+  return {
+    host: doc?.host || process.env.SMTP_HOST || 'smtp.office365.com',
+    port: Number(doc?.port || process.env.SMTP_PORT || 587),
+    secure: doc ? !!doc.secure : process.env.SMTP_SECURE === 'true',
+    user: doc?.user ?? envUser,
+    pass: doc?.pass ?? envPass,
+    from: doc?.from ?? (process.env.SMTP_FROM || '')
+  };
+}
+
+function makeTransport(cfg) {
+  if (!cfg.user || !cfg.pass) return null;
+  return nodemailer.createTransport({
+    host: cfg.host,
+    port: cfg.port,
+    secure: cfg.secure,
+    auth: { user: cfg.user, pass: cfg.pass }
+  });
+}
 
 async function sendOtpEmail(email, otp) {
-  if (mailTransport) {
-    await mailTransport.sendMail({
-      from: process.env.SMTP_FROM || SMTP_USER,
+  const cfg = await getSmtpConfig();
+  const transport = makeTransport(cfg);
+  if (transport) {
+    await transport.sendMail({
+      from: cfg.from || cfg.user,
       to: email,
       subject: 'Your Course Feedback Portal OTP',
       text: `Your one-time login code is ${otp}. It expires in 10 minutes. Do not share this code with anyone.`,
@@ -166,7 +181,7 @@ async function sendOtpEmail(email, otp) {
     log({ event: 'otp_dev', email, otp });
     return;
   }
-  throw new Error('Outlook SMTP is not configured (set SMTP_USER and SMTP_PASS).');
+  throw new Error('Outlook SMTP is not configured (configure it in Admin Panel or set SMTP_USER/SMTP_PASS).');
 }
 
 app.post('/api/login/request-otp', ah(async (req, res) => {
@@ -193,7 +208,9 @@ app.post('/api/login/request-otp', ah(async (req, res) => {
   bump('otp-email:' + email);
   const otp = await createOtp(email, { prn, name, sem });
   await sendOtpEmail(email, otp);
-  res.json({ ok: true, message: 'OTP sent to your email.', ...(PROD || mailTransport ? {} : { devOtp: otp }) });
+  const cfg = await getSmtpConfig();
+  const hasSmtp = !!(cfg.user && cfg.pass);
+  res.json({ ok: true, message: 'OTP sent to your email.', ...(PROD || hasSmtp ? {} : { devOtp: otp }) });
 }));
 
 app.post('/api/login/verify-otp', ah(async (req, res) => {
@@ -340,6 +357,42 @@ app.post('/api/admin/change-password', auth('asid'), ah(async (req, res) => {
   for (const [k, s] of sessions) if (s.name === 'asid' && k !== req.token) sessions.delete(k);
   log({ event: 'admin_password_changed' });
   res.json({ ok: true });
+}));
+
+app.get('/api/admin/smtp', auth('asid'), ah(async (req, res) => {
+  const cfg = await getSmtpConfig();
+  res.json({
+    host: cfg.host,
+    port: cfg.port,
+    secure: cfg.secure,
+    user: cfg.user,
+    from: cfg.from,
+    hasPassword: Boolean(cfg.pass)
+  });
+}));
+
+app.post('/api/admin/smtp', auth('asid'), ah(async (req, res) => {
+  const cur = await getSmtpConfig();
+  const host = String(req.body.host || 'smtp.office365.com').trim().slice(0, 120);
+  const port = Number(req.body.port || 587);
+  const secure = Boolean(req.body.secure);
+  const user = String(req.body.user || '').trim().slice(0, 120);
+  const passInput = String(req.body.pass || '');
+  const pass = passInput ? passInput.slice(0, 200) : cur.pass;
+  const from = String(req.body.from || '').trim().slice(0, 120);
+
+  if (!host) return res.status(400).json({ error: 'Enter SMTP host.' });
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return res.status(400).json({ error: 'Enter a valid SMTP port (1-65535).' });
+  if (!user) return res.status(400).json({ error: 'Enter the Outlook email / SMTP user.' });
+  if (!pass) return res.status(400).json({ error: 'Enter the Outlook password or app password.' });
+
+  await col().settings.updateOne(
+    { k: 'smtp_config' },
+    { $set: { k: 'smtp_config', host, port, secure, user, pass, from } },
+    { upsert: true }
+  );
+  log({ event: 'admin_smtp_updated', user });
+  res.json({ ok: true, hasPassword: true });
 }));
 
 app.post('/api/admin/logout', (req, res) => { end(req, res, 'asid'); res.json({ ok: true }); });
