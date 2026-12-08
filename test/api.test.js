@@ -17,6 +17,7 @@ describe('authentication and authorization', () => {
       ['/api/account/delete', {}],
       ['/api/admin/summary'],
       ['/api/admin/close', {}],
+      ['/api/admin/reopen', {}],
       ['/api/admin/change-password', {}],
       ['/api/admin/participation.csv'],
       ['/api/admin/rating_summary.csv']
@@ -158,6 +159,14 @@ describe('reports: scoring, anonymity, small groups', () => {
   it('closing the window blocks new submissions', async () => {
     assert.equal((await s.call('adm', '/api/admin/close', {})).status, 200);
     assert.equal((await s.call(V(7), '/api/submit', { course: 'SC3211', answers: answers(5) })).status, 403);
+  });
+
+  it('reopening the window allows submissions again and hides averages', async () => {
+    assert.equal((await s.call('adm', '/api/admin/reopen', {})).status, 200);
+    const d = (await s.call('adm', '/api/admin/summary')).body;
+    assert.equal(d.closed, false);
+    assert.match(row(d, 'SC3211')[5], /After window closes/);
+    assert.equal((await s.call('adm', '/api/admin/close', {})).status, 200);
   });
 
   it('scores are exact: all 5s = 100.0, all 4s = 80.0, Q0 ignored', async () => {

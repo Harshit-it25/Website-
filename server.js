@@ -404,6 +404,12 @@ app.post('/api/admin/close', auth('asid'), ah(async (req, res) => {
   res.json({ ok: true });
 }));
 
+app.post('/api/admin/reopen', auth('asid'), ah(async (req, res) => {
+  await col().settings.updateOne({ k: 'closed' }, { $set: { k: 'closed', v: '0' } }, { upsert: true });
+  log({ event: 'window_reopened' });
+  res.json({ ok: true });
+}));
+
 const csvCell = v => { v = String(v); if (/^[=+@]/.test(v)) v = "'" + v; return `"${v.replace(/"/g, '""')}"`; };
 const sendCsv = (res, name, T) => { res.set({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${name}"` }); res.send(T.map(r => r.map(csvCell).join(',')).join('\r\n')); };
 const filterSem = (T, colIdx, sem) => sem ? [T[0], ...T.slice(1).filter(r => r[colIdx] === sem)] : T;

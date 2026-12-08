@@ -70,6 +70,7 @@ export default function AdminView() {
   const [savingSmtp, setSavingSmtp] = useState(false);
 
   const [confirmClose, setConfirmClose] = useState(false);
+  const [confirmReopen, setConfirmReopen] = useState(false);
   const [studentFilter, setStudentFilter] = useState('');
 
   const loadSummary = useCallback(async (msg = '') => {
@@ -177,6 +178,12 @@ export default function AdminView() {
     await loadSummary();
   }
 
+  async function handleReopenWindow() {
+    try { await api('/api/admin/reopen', {}); } catch {}
+    setConfirmReopen(false);
+    await loadSummary();
+  }
+
   if (loading) return <div className="panel loading">Loading&hellip;</div>;
   if (loadErr) return <div className="panel err">{loadErr}</div>;
 
@@ -263,11 +270,26 @@ export default function AdminView() {
       <div className="panel">
         <h2>Feedback window <span>{data.closed ? 'Closed' : 'Open'}</span></h2>
         {data.closed ? (
-          <p className="note">Submissions are closed and rating summaries are published below.</p>
+          <>
+            <p className="note">Submissions are closed and rating summaries are published below.</p>
+            <div id="rw">
+              {!confirmReopen ? (
+                <button className="btn" id="reopen" onClick={() => setConfirmReopen(true)}>
+                  Reopen feedback window
+                </button>
+              ) : (
+                <>
+                  <span className="err">Reopen the window so students can submit again?</span>{' '}
+                  <button className="btn pri" id="yes-reopen" onClick={handleReopenWindow}>Yes, reopen it</button>{' '}
+                  <button className="btn" id="no-reopen" onClick={() => setConfirmReopen(false)}>Cancel</button>
+                </>
+              )}
+            </div>
+          </>
         ) : (
           <>
             <p className="note">
-              Rating summaries stay hidden while the window is open, so that averages cannot be used to work out an individual rating. Close the window to stop submissions and publish results. This cannot be undone from this screen.
+              Rating summaries stay hidden while the window is open, so that averages cannot be used to work out an individual rating. Close the window to stop submissions and publish results.
             </p>
             <div id="cw">
               {!confirmClose ? (
