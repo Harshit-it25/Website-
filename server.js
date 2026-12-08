@@ -68,7 +68,7 @@ app.use((req, res, next) => {
 app.use(express.json({ limit: '20kb' }));
 app.use('/api', (req, res, next) => {
   bump('api:' + req.ip);
-  if (over('api:' + req.ip, 3000)) return res.status(429).json({ error: 'Too many requests. Please wait a few minutes.' });
+  if (over('api:' + req.ip, 10000)) return res.status(429).json({ error: 'Too many requests. Please wait a few minutes.' });
   next();
 });
 
@@ -144,19 +144,33 @@ async function getSmtpConfig() {
   };
 }
 
-function makeTransport(cfg) {
+let cachedTransport = null;
+let cachedTransportKey = '';
+
+function getTransport(cfg) {
   if (!cfg.user || !cfg.pass) return null;
-  return nodemailer.createTransport({
+  const key = `${cfg.host}|${cfg.port}|${cfg.secure}|${cfg.user}|${cfg.pass}`;
+  if (cachedTransport && cachedTransportKey === key) return cachedTransport;
+  if (cachedTransport) { try { cachedTransport.close(); } catch {} }
+  cachedTransport = nodemailer.createTransport({
+    pool: true,
+    maxConnections: 5,
+    maxMessages: 100,
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 15000,
     host: cfg.host,
     port: cfg.port,
     secure: cfg.secure,
     auth: { user: cfg.user, pass: cfg.pass }
   });
+  cachedTransportKey = key;
+  return cachedTransport;
 }
 
 async function sendOtpEmail(email, otp) {
   const cfg = await getSmtpConfig();
-  const transport = makeTransport(cfg);
+  const transport = getTransport(cfg);
   if (transport) {
     await transport.sendMail({
       from: cfg.from || cfg.user,
@@ -190,7 +204,7 @@ app.post('/api/login/request-otp', ah(async (req, res) => {
   const name = String(req.body.name || '').trim().replace(/\s+/g, ' ').slice(0, 80);
   const sem = String(req.body.sem || '').trim().toUpperCase().slice(0, 10);
 
-  if (over('ip:' + req.ip, 500) || over('otp-email:' + email, 5)) {
+  if (over('ip:' + req.ip, 2000) || over('otp-email:' + email, 5)) {
     return res.status(429).json({ error: 'Too many OTP requests. Try again in 15 minutes.' });
   }
   if (!/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(email)) return res.status(400).json({ error: 'Enter a valid email address.' });
@@ -216,7 +230,7 @@ app.post('/api/login/request-otp', ah(async (req, res) => {
 app.post('/api/login/verify-otp', ah(async (req, res) => {
   const email = String(req.body.email || '').trim().toLowerCase().slice(0, 120);
   const otp = String(req.body.otp || '').trim();
-  if (over('ip:' + req.ip, 500) || over('otp-try:' + email, 10)) {
+  if (over('ip:' + req.ip, 2000) || over('otp-try:' + email, 10)) {
     return res.status(429).json({ error: 'Too many attempts. Try again in 15 minutes.' });
   }
   if (!/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(email)) return res.status(400).json({ error: 'Enter a valid email address.' });
@@ -391,6 +405,7 @@ app.post('/api/admin/smtp', auth('asid'), ah(async (req, res) => {
     { $set: { k: 'smtp_config', host, port, secure, user, pass, from } },
     { upsert: true }
   );
+  if (cachedTransport) { try { cachedTransport.close(); } catch {} cachedTransport = null; cachedTransportKey = ''; }
   log({ event: 'admin_smtp_updated', user });
   res.json({ ok: true, hasPassword: true });
 }));

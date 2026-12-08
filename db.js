@@ -14,7 +14,11 @@ let collections = null;
 
 async function connect(uri = MONGODB_URI, dbName = MONGODB_DB) {
   if (database && collections) return { client, db: database, col: collections };
-  client = new MongoClient(uri, { serverSelectionTimeoutMS: 5000 });
+  client = new MongoClient(uri, {
+    serverSelectionTimeoutMS: 5000,
+    maxPoolSize: 50,
+    minPoolSize: 5
+  });
   await client.connect();
   database = client.db(dbName);
   collections = {
@@ -70,10 +74,12 @@ async function save(prn, course, answers, comment) {
   });
 }
 
+const hashOtp = (otp, saltHex) => crypto.createHmac('sha256', Buffer.from(saltHex, 'hex')).update(String(otp)).digest();
+
 async function createOtp(email, meta) {
   const otp = String(crypto.randomInt(100000, 1000000));
   const salt = crypto.randomBytes(16).toString('hex');
-  const otpHash = (await hashCodeAsync(otp, salt)).toString('hex');
+  const otpHash = hashOtp(otp, salt).toString('hex');
   const now = new Date();
   const expiresAt = new Date(now.getTime() + 10 * 60e3);
   await col().otps.updateOne(
@@ -95,7 +101,7 @@ async function verifyOtp(email, otp) {
     await otps.deleteOne({ email });
     return { ok: false, reason: 'locked' };
   }
-  const actual = await hashCodeAsync(otp, doc.salt);
+  const actual = hashOtp(otp, doc.salt);
   const expected = Buffer.from(doc.otpHash, 'hex');
   if (actual.length !== expected.length || !crypto.timingSafeEqual(actual, expected)) {
     await otps.updateOne({ email }, { $inc: { attempts: 1 } });
