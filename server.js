@@ -411,6 +411,7 @@ async function seedRosterCsv(settingKey, filename) {
 }
 
 async function seedDefaultRoster() {
+  if (process.env.NODE_ENV === 'test') return;
   await seedRosterCsv('sem3_roster_imported', 'roster-sem3.csv');
   await seedRosterCsv('sem5_roster_imported', 'roster-sem5.csv');
 }
