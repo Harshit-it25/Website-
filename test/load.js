@@ -1,7 +1,7 @@
 'use strict';
 const { startServer, login, answers } = require('./helpers');
 const N = +process.env.LOAD_N || 150;
-const CONC = 25;
+const CONC = +process.env.LOAD_CONC || 25;
 const pct = (a, p) => a.slice().sort((x, y) => x - y)[Math.min(a.length - 1, Math.floor(a.length * p))];
 const timed = async fn => { const t = performance.now(); const r = await fn(); return [performance.now() - t, r]; };
 
