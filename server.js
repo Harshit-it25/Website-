@@ -3,8 +3,7 @@ const express = require('express');
 const fs = require('fs');
 const crypto = require('crypto');
 const path = require('path');
-const nodemailer = require('nodemailer');
-const { connect, col, hashCodeAsync, newCode, createOtp, verifyOtp, save, delAccount, backup } = require('./db');
+const { connect, col, hashCodeAsync, save, delAccount, backup } = require('./db');
 const COURSES = require('./courses.json');
 const { cats: CATS, q: QS } = require('./public/questions.json');
 
@@ -130,133 +129,38 @@ async function me(u) {
   };
 }
 
-async function getSmtpConfig() {
-  const doc = await col().settings.findOne({ k: 'smtp_config' });
-  const envUser = process.env.SMTP_USER || '';
-  const envPass = process.env.SMTP_PASS || '';
-  return {
-    host: doc?.host || process.env.SMTP_HOST || 'smtp.office365.com',
-    port: Number(doc?.port || process.env.SMTP_PORT || 587),
-    secure: doc ? !!doc.secure : process.env.SMTP_SECURE === 'true',
-    user: doc?.user ?? envUser,
-    pass: doc?.pass ?? envPass,
-    from: doc?.from ?? (process.env.SMTP_FROM || '')
-  };
-}
-
-let cachedTransport = null;
-let cachedTransportKey = '';
-
-function getTransport(cfg) {
-  if (!cfg.user || !cfg.pass) return null;
-  const key = `${cfg.host}|${cfg.port}|${cfg.secure}|${cfg.user}|${cfg.pass}`;
-  if (cachedTransport && cachedTransportKey === key) return cachedTransport;
-  if (cachedTransport) { try { cachedTransport.close(); } catch {} }
-  cachedTransport = nodemailer.createTransport({
-    pool: true,
-    maxConnections: 5,
-    maxMessages: 100,
-    connectionTimeout: 10000,
-    greetingTimeout: 10000,
-    socketTimeout: 15000,
-    host: cfg.host,
-    port: cfg.port,
-    secure: cfg.secure,
-    auth: { user: cfg.user, pass: cfg.pass }
-  });
-  cachedTransportKey = key;
-  return cachedTransport;
-}
-
-async function sendOtpEmail(email, otp) {
-  const cfg = await getSmtpConfig();
-  const transport = getTransport(cfg);
-  if (transport) {
-    await transport.sendMail({
-      from: cfg.from || cfg.user,
-      to: email,
-      subject: 'Your Course Feedback Portal OTP',
-      text: `Your one-time login code is ${otp}. It expires in 10 minutes. Do not share this code with anyone.`,
-      html: `<p>Your one-time login code for the <b>Course Feedback Portal</b> is:</p><p style="font-size:24px;font-weight:bold;letter-spacing:4px">${otp}</p><p>This code expires in 10 minutes. Do not share it with anyone.</p>`
-    });
-    log({ event: 'otp_sent_smtp', email });
-    return;
-  }
-  if (process.env.OTP_WEBHOOK_URL) {
-    const r = await fetch(process.env.OTP_WEBHOOK_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, otp, subject: 'Your Course Feedback Portal OTP' })
-    });
-    if (!r.ok) throw new Error('Email delivery failed.');
-    return;
-  }
-  if (!PROD) {
-    log({ event: 'otp_dev', email, otp });
-    return;
-  }
-  throw new Error('Outlook SMTP is not configured (configure it in Admin Panel or set SMTP_USER/SMTP_PASS).');
-}
-
-app.post('/api/login/request-otp', ah(async (req, res) => {
-  const email = String(req.body.email || '').trim().toLowerCase().slice(0, 120);
+app.post('/api/login', ah(async (req, res) => {
   const prn = String(req.body.prn || '').trim().toLowerCase().slice(0, 40);
-  const name = String(req.body.name || '').trim().replace(/\s+/g, ' ').slice(0, 80);
-  const sem = String(req.body.sem || '').trim().toUpperCase().slice(0, 10);
-
-  if (over('ip:' + req.ip, 2000) || over('otp-email:' + email, 5)) {
-    return res.status(429).json({ error: 'Too many OTP requests. Try again in 15 minutes.' });
-  }
-  if (!/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(email)) return res.status(400).json({ error: 'Enter a valid email address.' });
-  if (!/^[a-z0-9._@-]{3,40}$/i.test(prn)) return res.status(400).json({ error: 'Enter a valid PRN (3 to 40 characters).' });
-  if (name.length < 2) return res.status(400).json({ error: 'Enter your full name.' });
-  if (!COURSES.some(c => c.sem === sem)) return res.status(400).json({ error: 'Select a valid semester.' });
-
-  const existing = await col().roster.findOne({ prn });
-  if (existing && existing.sem !== sem) {
-    bump('ip:' + req.ip); bump('otp-email:' + email);
-    return res.status(401).json({ error: 'PRN is registered under a different semester.' });
-  }
-
-  bump('ip:' + req.ip);
-  bump('otp-email:' + email);
-  const otp = await createOtp(email, { prn, name, sem });
-  await sendOtpEmail(email, otp);
-  const cfg = await getSmtpConfig();
-  const hasSmtp = !!(cfg.user && cfg.pass);
-  res.json({ ok: true, message: 'OTP sent to your email.', ...(PROD || hasSmtp ? {} : { devOtp: otp }) });
-}));
-
-app.post('/api/login/verify-otp', ah(async (req, res) => {
-  const email = String(req.body.email || '').trim().toLowerCase().slice(0, 120);
-  const otp = String(req.body.otp || '').trim();
-  if (over('ip:' + req.ip, 2000) || over('otp-try:' + email, 10)) {
+  const password = String(req.body.password || '');
+  if (over('ip:' + req.ip, 2000) || over('prn:' + prn, 5)) {
     return res.status(429).json({ error: 'Too many attempts. Try again in 15 minutes.' });
   }
-  if (!/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(email)) return res.status(400).json({ error: 'Enter a valid email address.' });
-  if (!/^\d{6}$/.test(otp)) return res.status(400).json({ error: 'Enter the 6-digit OTP.' });
-
-  const result = await verifyOtp(email, otp);
-  if (!result.ok) {
-    bump('ip:' + req.ip); bump('otp-try:' + email);
-    const msg = result.reason === 'expired'
-      ? 'OTP expired. Please request a new one.'
-      : result.reason === 'locked'
-        ? 'Too many wrong attempts. Please request a new OTP.'
-        : 'Invalid OTP.';
-    return res.status(401).json({ error: msg });
+  if (!/^[a-z0-9._@-]{3,40}$/i.test(prn) || password.length < 6 || password.length > 128) {
+    return res.status(401).json({ error: 'Invalid PRN or password.' });
   }
 
-  const { prn, name, sem } = result.doc;
   const { roster } = col();
   const row = await roster.findOne({ prn });
   if (!row) {
-    await roster.insertOne({ prn, email, name, sem, salt: '', code_hash: '' });
-  } else {
-    await roster.updateOne({ prn }, { $set: { email, name } });
+    bump('ip:' + req.ip); bump('prn:' + prn);
+    return res.status(401).json({ error: 'Invalid PRN or password.' });
   }
-  start(req, res, 'sid', { prn, name, sem, email }, 60 * 60e3);
-  res.json(await me({ prn, name, sem, email }));
+
+  if (!row.code_hash) {
+    const salt = crypto.randomBytes(16).toString('hex');
+    const code_hash = (await hashCodeAsync(password, salt)).toString('hex');
+    await roster.updateOne({ prn }, { $set: { salt, code_hash } });
+  } else {
+    const actual = await hashCodeAsync(password, row.salt);
+    const expected = Buffer.from(row.code_hash, 'hex');
+    if (actual.length !== expected.length || !crypto.timingSafeEqual(actual, expected)) {
+      bump('ip:' + req.ip); bump('prn:' + prn);
+      return res.status(401).json({ error: 'Invalid PRN or password.' });
+    }
+  }
+
+  start(req, res, 'sid', { prn: row.prn, name: row.name || '', sem: row.sem }, 60 * 60e3);
+  res.json(await me({ prn: row.prn, name: row.name || '', sem: row.sem }));
 }));
 
 app.post('/api/logout', (req, res) => { end(req, res, 'sid'); res.json({ ok: true }); });
@@ -371,43 +275,6 @@ app.post('/api/admin/change-password', auth('asid'), ah(async (req, res) => {
   for (const [k, s] of sessions) if (s.name === 'asid' && k !== req.token) sessions.delete(k);
   log({ event: 'admin_password_changed' });
   res.json({ ok: true });
-}));
-
-app.get('/api/admin/smtp', auth('asid'), ah(async (req, res) => {
-  const cfg = await getSmtpConfig();
-  res.json({
-    host: cfg.host,
-    port: cfg.port,
-    secure: cfg.secure,
-    user: cfg.user,
-    from: cfg.from,
-    hasPassword: Boolean(cfg.pass)
-  });
-}));
-
-app.post('/api/admin/smtp', auth('asid'), ah(async (req, res) => {
-  const cur = await getSmtpConfig();
-  const host = String(req.body.host || 'smtp.office365.com').trim().slice(0, 120);
-  const port = Number(req.body.port || 587);
-  const secure = Boolean(req.body.secure);
-  const user = String(req.body.user || '').trim().slice(0, 120);
-  const passInput = String(req.body.pass || '');
-  const pass = passInput ? passInput.slice(0, 200) : cur.pass;
-  const from = String(req.body.from || '').trim().slice(0, 120);
-
-  if (!host) return res.status(400).json({ error: 'Enter SMTP host.' });
-  if (!Number.isInteger(port) || port < 1 || port > 65535) return res.status(400).json({ error: 'Enter a valid SMTP port (1-65535).' });
-  if (!user) return res.status(400).json({ error: 'Enter the Outlook email / SMTP user.' });
-  if (!pass) return res.status(400).json({ error: 'Enter the Outlook password or app password.' });
-
-  await col().settings.updateOne(
-    { k: 'smtp_config' },
-    { $set: { k: 'smtp_config', host, port, secure, user, pass, from } },
-    { upsert: true }
-  );
-  if (cachedTransport) { try { cachedTransport.close(); } catch {} cachedTransport = null; cachedTransportKey = ''; }
-  log({ event: 'admin_smtp_updated', user });
-  res.json({ ok: true, hasPassword: true });
 }));
 
 app.post('/api/admin/logout', (req, res) => { end(req, res, 'asid'); res.json({ ok: true }); });

@@ -89,12 +89,7 @@ async function startServer(roster = []) {
   return { base, creds, call, stop, dir, env, jar, dbName, mongoUri: MONGODB_URI };
 }
 
-async function login(s, prn, sem = 'V', name = 'Test Student') {
-  const email = `${prn}@example.com`;
-  const reqRes = await s.call(prn, '/api/login/request-otp', { email, prn, name, sem });
-  if (reqRes.status !== 200) return reqRes;
-  return s.call(prn, '/api/login/verify-otp', { email, otp: reqRes.body.devOtp });
-}
+const login = (s, prn) => s.call(prn, '/api/login', { prn, password: s.creds[prn] });
 
 const adminLogin = s => s.call('adm', '/api/admin/login', { id: ADMIN_ID, password: ADMIN_PW });
 

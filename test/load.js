@@ -33,7 +33,7 @@ const timed = async fn => { const t = performance.now(); const r = await fn(); r
   };
 
   let bad = 0;
-  bad += await run('login', p => login(s, p));
+  bad += await run('login', p => s.call(p, '/api/login', { prn: p, password: s.creds[p] }));
   bad += await run('submit', p => s.call(p, '/api/submit', { course: 'SC3211', answers: answers(4), comment: '' }));
   probing = false;
   await new Promise(r => setTimeout(r, 60));
