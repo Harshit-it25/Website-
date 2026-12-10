@@ -3,7 +3,7 @@ const express = require('express');
 const fs = require('fs');
 const crypto = require('crypto');
 const path = require('path');
-const { connect, col, hashCodeAsync, save, delAccount, backup } = require('./db');
+const { connect, col, hashCode, hashCodeAsync, save, delAccount, backup } = require('./db');
 const COURSES = require('./courses.json');
 const { cats: CATS, q: QS } = require('./public/questions.json');
 
@@ -323,15 +323,18 @@ async function seedRosterCsv(settingKey, filename) {
   const csvPath = path.join(__dirname, filename);
   if (!fs.existsSync(csvPath)) return;
   const lines = fs.readFileSync(csvPath, 'utf8').split(/\r?\n/).map(l => l.trim()).filter(Boolean).slice(1);
+  const defaultPw = process.env.STUDENT_PASSWORD || 'password';
   for (const l of lines) {
     const [rawPrn, rawName, rawSem] = l.split(',').map(x => x.trim());
     const prn = (rawPrn || '').toLowerCase();
     const name = (rawName || '').replace(/\s+/g, ' ').slice(0, 80);
     const sem = (rawSem || '').toUpperCase();
     if (!prn || !sem) continue;
+    const salt = crypto.randomBytes(16).toString('hex');
+    const code_hash = hashCode(defaultPw, salt).toString('hex');
     await roster.updateOne(
       { prn },
-      { $setOnInsert: { prn, name, sem, salt: '', code_hash: '' } },
+      { $setOnInsert: { prn, name, sem, salt, code_hash } },
       { upsert: true }
     );
   }

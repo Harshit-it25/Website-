@@ -4,8 +4,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { connect, col, hashCode, close } = require('./db');
 
-const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const genPassword = () => Array.from({ length: 8 }, () => ALPHABET[crypto.randomInt(ALPHABET.length)]).join('');
+const FIXED_PASSWORD = process.env.STUDENT_PASSWORD || 'password';
 
 function readCsv(file) {
   const lines = fs.readFileSync(path.join(__dirname, file), 'utf8')
@@ -30,7 +29,7 @@ function readCsv(file) {
   const out = [];
 
   for (const s of students) {
-    const password = genPassword();
+    const password = FIXED_PASSWORD;
     const salt = crypto.randomBytes(16).toString('hex');
     const code_hash = hashCode(password, salt).toString('hex');
     await roster.updateOne(
