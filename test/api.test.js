@@ -59,6 +59,10 @@ describe('authentication and authorization', () => {
     assert.equal((await s.call('adm', '/api/admin/login', { id: 'wrong', password: ADMIN_PW })).status, 401);
     assert.equal((await s.call('adm', '/api/admin/login', { id: ADMIN_ID, password: 'nope' })).status, 401);
     assert.equal((await adminLogin(s)).status, 200);
+    assert.equal((await s.call('cse', '/api/admin/login', { id: 'admin-cse', password: ADMIN_PW })).status, 200);
+    const cseSum = (await s.call('cse', '/api/admin/summary')).body;
+    assert.equal(cseSum.dept, 'CSE');
+    assert.ok(cseSum.P.slice(1).every(r => r[1].startsWith('CS')));
   });
 });
 

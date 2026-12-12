@@ -42,7 +42,7 @@ function CsvRow({ base, label, sems }) {
   );
 }
 
-export default function AdminView() {
+export default function AdminView({ onDeptChange }) {
   const [data, setData] = useState(null);
   const [needLogin, setNeedLogin] = useState(false);
   const [loginMsg, setLoginMsg] = useState('');
@@ -73,10 +73,12 @@ export default function AdminView() {
       const d = await api('/api/admin/summary');
       setData(d);
       setNeedLogin(false);
+      onDeptChange?.(d.dept || '');
     } catch (ex) {
       if (ex.status === 401) {
         setNeedLogin(true);
         setLoginMsg(msg);
+        onDeptChange?.('');
       } else {
         setLoadErr(ex.message);
       }
@@ -214,7 +216,7 @@ export default function AdminView() {
   return (
     <>
       <div className="who">
-        Signed in as admin ({data.adminId || 'admin'})
+        Signed in as admin ({data.adminId || 'admin'} &middot; {data.dept || 'IT'})
         <a href="#" id="aout" onClick={handleLogout}>Sign out</a>
       </div>
 

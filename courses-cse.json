@@ -1,0 +1,66 @@
+[
+  {
+    "sem": "III",
+    "code": "CS2101",
+    "title": "Data Structures and Algorithms",
+    "instructor": "CSE Faculty 1",
+    "credits": 4,
+    "type": "Theory"
+  },
+  {
+    "sem": "III",
+    "code": "CS2102",
+    "title": "Computer Organization and Architecture",
+    "instructor": "CSE Faculty 2",
+    "credits": 3,
+    "type": "Theory"
+  },
+  {
+    "sem": "III",
+    "code": "CS2103",
+    "title": "Object Oriented Programming",
+    "instructor": "CSE Faculty 3",
+    "credits": 3,
+    "type": "Theory"
+  },
+  {
+    "sem": "III",
+    "code": "CS2201",
+    "title": "Data Structures Lab",
+    "instructor": "CSE Faculty 1",
+    "credits": 1,
+    "type": "Lab"
+  },
+  {
+    "sem": "V",
+    "code": "CS3101",
+    "title": "Operating Systems",
+    "instructor": "CSE Faculty 4",
+    "credits": 3,
+    "type": "Theory"
+  },
+  {
+    "sem": "V",
+    "code": "CS3102",
+    "title": "Computer Networks",
+    "instructor": "CSE Faculty 5",
+    "credits": 3,
+    "type": "Theory"
+  },
+  {
+    "sem": "V",
+    "code": "CS3103",
+    "title": "Software Engineering",
+    "instructor": "CSE Faculty 6",
+    "credits": 3,
+    "type": "Theory"
+  },
+  {
+    "sem": "V",
+    "code": "CS3201",
+    "title": "Operating Systems Lab",
+    "instructor": "CSE Faculty 4",
+    "credits": 1,
+    "type": "Lab"
+  }
+]

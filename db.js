@@ -59,11 +59,12 @@ const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const newCode = () => Array.from({ length: 10 }, () => A[crypto.randomInt(A.length)]).join('');
 
 // Submissions enforces uniqueness on (prn, course); ratings uses a random hex _id (no ObjectId timestamp, no prn).
-async function save(prn, course, answers, comment) {
+async function save(prn, course, answers, comment, dept = 'IT') {
   const { submissions, ratings } = col();
-  await submissions.insertOne({ prn, course });
+  await submissions.insertOne({ prn, course, dept });
   await ratings.insertOne({
     _id: crypto.randomBytes(16).toString('hex'),
+    dept,
     course,
     answers,
     comment

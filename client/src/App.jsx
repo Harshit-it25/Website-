@@ -9,6 +9,7 @@ export default function App() {
   const [qsErr, setQsErr] = useState(false);
   const [me, setMe] = useState(null);
   const [note, setNote] = useState('');
+  const [adminDept, setAdminDept] = useState('');
 
   useEffect(() => {
     let mounted = true;
@@ -49,7 +50,9 @@ export default function App() {
 
       <div className="band">
         <div className="wrap">
-          <div className="eyebrow">School of Computing &middot; B.Tech (IT) &middot; AY 2026&ndash;27</div>
+          <div className="eyebrow">
+            School of Computing &middot; B.Tech ({activeTab === 'admin' && adminDept ? adminDept : me?.dept ? me.dept : 'IT & CSE'}) &middot; AY 2026&ndash;27
+          </div>
           <h1>Course Feedback</h1>
           <p>Rate your courses and instructors for this semester. It takes about five minutes per course.</p>
         </div>
@@ -67,7 +70,7 @@ export default function App() {
         </div>
 
         <div id="admin" hidden={activeTab !== 'admin'}>
-          {activeTab === 'admin' && <AdminView />}
+          {activeTab === 'admin' && <AdminView onDeptChange={setAdminDept} />}
         </div>
       </main>
 

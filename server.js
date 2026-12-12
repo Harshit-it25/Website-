@@ -4,13 +4,23 @@ const fs = require('fs');
 const crypto = require('crypto');
 const path = require('path');
 const { connect, col, hashCode, hashCodeAsync, save, delAccount, backup } = require('./db');
-const COURSES = require('./courses.json');
+const DEPT_COURSES = {
+  IT: require('./courses.json'),
+  CSE: require('./courses-cse.json')
+};
+const COURSES = DEPT_COURSES.IT;
 const { cats: CATS, q: QS } = require('./public/questions.json');
 
 const PROD = process.env.NODE_ENV === 'production';
 const ADMIN_ID = (process.env.ADMIN_ID || 'admin').trim().toLowerCase();
 const ADMIN_PW = process.env.ADMIN_PASSWORD || '';
 if (ADMIN_PW.length < 12) { console.error('Set ADMIN_PASSWORD (at least 12 characters).'); process.exit(1); }
+const CSE_ADMIN_ID = (process.env.CSE_ADMIN_ID || 'admin-cse').trim().toLowerCase();
+const CSE_ADMIN_PW = process.env.CSE_ADMIN_PASSWORD || ADMIN_PW;
+const ADMINS = {
+  IT: { id: ADMIN_ID, pw: ADMIN_PW },
+  CSE: { id: CSE_ADMIN_ID, pw: CSE_ADMIN_PW }
+};
 const MIN = 5, NQ = QS.length, WIN = 15 * 60e3;
 const catIdx = Object.fromEntries(CATS.map(c => [c.k, QS.map((q, i) => q[0] === c.k ? i : -1).filter(i => i >= 0)]));
 
@@ -102,30 +112,39 @@ setInterval(() => {
 const getSetting = async k => ((await col().settings.findOne({ k })) || {}).v;
 const sha = s => crypto.createHash('sha256').update(String(s)).digest();
 
-async function getAdminAuth() {
+const deptFilter = dept => (dept === 'IT' ? { $or: [{ dept: 'IT' }, { dept: { $exists: false } }] } : { dept });
+const closedKey = dept => (dept === 'IT' ? 'closed' : `closed_${dept}`);
+const isClosed = async dept => (await getSetting(closedKey(dept))) === '1';
+
+async function getAdminAuth(dept = 'IT') {
   const { settings } = col();
-  const doc = await settings.findOne({ k: 'admin_auth' });
+  const key = dept === 'IT' ? 'admin_auth' : `admin_auth_${dept}`;
+  const cfg = ADMINS[dept] || ADMINS.IT;
+  const doc = await settings.findOne({ k: key });
   if (doc && doc.salt && doc.hash) return doc;
   const salt = crypto.randomBytes(16).toString('hex');
-  const hash = (await hashCodeAsync(ADMIN_PW, salt)).toString('hex');
+  const hash = (await hashCodeAsync(cfg.pw, salt)).toString('hex');
   await settings.updateOne(
-    { k: 'admin_auth' },
-    { $setOnInsert: { k: 'admin_auth', id: ADMIN_ID, salt, hash } },
+    { k: key },
+    { $setOnInsert: { k: key, id: cfg.id, dept, salt, hash } },
     { upsert: true }
   );
-  return settings.findOne({ k: 'admin_auth' });
+  return settings.findOne({ k: key });
 }
 
 /* ---------- student ---------- */
 async function me(u) {
+  const dept = u.dept || 'IT';
+  const courses = DEPT_COURSES[dept] || COURSES;
   const subs = await col().submissions.find({ prn: u.prn }, { projection: { course: 1 } }).toArray();
   return {
     prn: u.prn,
     name: u.name || '',
     sem: u.sem,
-    courses: COURSES.filter(c => c.sem === u.sem),
+    dept,
+    courses: courses.filter(c => c.sem === u.sem),
     done: subs.map(r => r.course),
-    closed: (await getSetting('closed')) === '1'
+    closed: await isClosed(dept)
   };
 }
 
@@ -159,8 +178,9 @@ app.post('/api/login', ah(async (req, res) => {
     }
   }
 
-  start(req, res, 'sid', { prn: row.prn, name: row.name || '', sem: row.sem }, 60 * 60e3);
-  res.json(await me({ prn: row.prn, name: row.name || '', sem: row.sem }));
+  const dept = row.dept || 'IT';
+  start(req, res, 'sid', { prn: row.prn, name: row.name || '', sem: row.sem, dept }, 60 * 60e3);
+  res.json(await me({ prn: row.prn, name: row.name || '', sem: row.sem, dept }));
 }));
 
 app.post('/api/logout', (req, res) => { end(req, res, 'sid'); res.json({ ok: true }); });
@@ -174,14 +194,16 @@ app.post('/api/account/delete', auth('sid'), ah(async (req, res) => {
 app.get('/api/me', auth('sid'), ah(async (req, res) => res.json(await me(req.user))));
 
 app.post('/api/submit', auth('sid'), ah(async (req, res) => {
-  if ((await getSetting('closed')) === '1') return res.status(403).json({ error: 'The feedback window is closed.' });
+  const dept = req.user.dept || 'IT';
+  if (await isClosed(dept)) return res.status(403).json({ error: 'The feedback window is closed.' });
   const { course, answers, comment } = req.body || {};
-  const c = COURSES.find(c => c.code === course && c.sem === req.user.sem);
+  const courses = DEPT_COURSES[dept] || COURSES;
+  const c = courses.find(c => c.code === course && c.sem === req.user.sem);
   if (!c) return res.status(400).json({ error: 'Invalid course.' });
   if (!Array.isArray(answers) || answers.length !== NQ || !answers.every(a => Number.isInteger(a) && a >= 1 && a <= 5))
     return res.status(400).json({ error: 'Answer all questions with a rating from 1 to 5.' });
   try {
-    await save(req.user.prn, c.code, answers, typeof comment === 'string' ? comment.trim().slice(0, 1000) : '');
+    await save(req.user.prn, c.code, answers, typeof comment === 'string' ? comment.trim().slice(0, 1000) : '', dept);
   } catch (e) {
     if (e.code === 11000) return res.status(409).json({ error: 'You have already submitted feedback for this course.' });
     throw e;
@@ -191,16 +213,19 @@ app.post('/api/submit', auth('sid'), ah(async (req, res) => {
 
 /* ---------- admin: aggregates only ---------- */
 const f1 = x => x.toFixed(1);
-async function summary() {
+async function summary(dept = 'IT') {
   const { roster, submissions, ratings } = col();
-  const closed = (await getSetting('closed')) === '1';
+  const closed = await isClosed(dept);
+  const df = deptFilter(dept);
+  const courses = DEPT_COURSES[dept] || COURSES;
+  const admCfg = ADMINS[dept] || ADMINS.IT;
 
   const [totRows, filledRows, ratingDocs, rosterDocs, subDocs] = await Promise.all([
-    roster.aggregate([{ $group: { _id: '$sem', n: { $sum: 1 } } }]).toArray(),
-    submissions.aggregate([{ $group: { _id: '$course', n: { $sum: 1 } } }]).toArray(),
-    ratings.find({}, { projection: { course: 1, answers: 1 } }).toArray(),
-    roster.find({}, { projection: { prn: 1, name: 1, sem: 1 } }).sort({ sem: 1, prn: 1 }).toArray(),
-    submissions.find({}, { projection: { prn: 1 } }).toArray()
+    roster.aggregate([{ $match: df }, { $group: { _id: '$sem', n: { $sum: 1 } } }]).toArray(),
+    submissions.aggregate([{ $match: df }, { $group: { _id: '$course', n: { $sum: 1 } } }]).toArray(),
+    ratings.find(df, { projection: { course: 1, answers: 1 } }).toArray(),
+    roster.find(df, { projection: { prn: 1, name: 1, sem: 1 } }).sort({ sem: 1, prn: 1 }).toArray(),
+    submissions.find(df, { projection: { prn: 1 } }).toArray()
   ]);
 
   const tot = Object.fromEntries(totRows.map(r => [r._id, r.n]));
@@ -210,7 +235,7 @@ async function summary() {
 
   const P = [['Semester', 'Course Code', 'Course', 'Instructor', 'Total Students', 'Filled', 'Pending', 'Fill %']];
   const S = [['Semester', 'Course Code', 'Course', 'Instructor', 'Responses', ...CATS.map(c => `${c.k} ${c.name} %`), 'Overall % (weighted)']];
-  for (const c of COURSES) {
+  for (const c of courses) {
     const t = tot[c.sem] || 0, f = filled[c.code] || 0, R = byCourse[c.code] || [], n = R.length;
     P.push([c.sem, c.code, c.title, c.instructor, t, f, Math.max(t - f, 0), t ? f1(f / t * 100) : '0.0']);
     const hide = !closed ? 'After window closes' : n < MIN ? `Hidden (<${MIN})` : null;
@@ -225,7 +250,7 @@ async function summary() {
     S.push([c.sem, c.code, c.title, c.instructor, n, ...cell, f1(overall)]);
   }
 
-  const courseCnt = {}; for (const c of COURSES) courseCnt[c.sem] = (courseCnt[c.sem] || 0) + 1;
+  const courseCnt = {}; for (const c of courses) courseCnt[c.sem] = (courseCnt[c.sem] || 0) + 1;
   const subCounts = {}; for (const s of subDocs) subCounts[s.prn] = (subCounts[s.prn] || 0) + 1;
   const students = rosterDocs.map(r => {
     const submitted = subCounts[r.prn] || 0;
@@ -234,72 +259,77 @@ async function summary() {
     return [r.prn, r.name || '\u2014', r.sem, `${submitted} / ${totalCourses}`, status];
   });
   const ST = [['PRN', 'Name', 'Semester', 'Submitted', 'Status'], ...students];
-  return { adminId: ADMIN_ID, closed, min: MIN, roster: Object.values(tot).reduce((a, b) => a + b, 0), P, S, ST };
+  return { adminId: admCfg.id, dept, closed, min: MIN, roster: Object.values(tot).reduce((a, b) => a + b, 0), P, S, ST };
 }
 
 app.post('/api/admin/login', ah(async (req, res) => {
   if (over('adm:' + req.ip, 5) || over('adm:all', 30)) return res.status(429).json({ error: 'Too many attempts. Try again in 15 minutes.' });
   const id = String(req.body.id || '').trim().toLowerCase();
   const pw = String(req.body.password || '');
-  const adm = await getAdminAuth();
-  const idOk = id.length > 0 && crypto.timingSafeEqual(sha(id), sha(ADMIN_ID));
+  const matchedEntry = Object.entries(ADMINS).find(([, cfg]) => id.length > 0 && crypto.timingSafeEqual(sha(id), sha(cfg.id)));
+  const dept = matchedEntry ? matchedEntry[0] : 'IT';
+  const adm = await getAdminAuth(dept);
   const pwHash = await hashCodeAsync(pw.slice(0, 128), adm.salt);
   const expected = Buffer.from(adm.hash, 'hex');
   const pwOk = pwHash.length === expected.length && crypto.timingSafeEqual(pwHash, expected);
-  if (!idOk || !pwOk) {
+  if (!matchedEntry || !pwOk) {
     bump('adm:' + req.ip); bump('adm:all'); log({ event: 'admin_login', ok: false });
     return res.status(401).json({ error: 'Invalid admin ID or password.' });
   }
-  start(req, res, 'asid', { admin: true, id: ADMIN_ID }, 20 * 60e3);
-  log({ event: 'admin_login', ok: true });
-  res.json({ ok: true });
+  start(req, res, 'asid', { admin: true, id: matchedEntry[1].id, dept }, 20 * 60e3);
+  log({ event: 'admin_login', dept, ok: true });
+  res.json({ ok: true, dept });
 }));
 
 app.post('/api/admin/change-password', auth('asid'), ah(async (req, res) => {
+  const dept = req.user.dept || 'IT';
   const cur = String(req.body.current || '');
   const nw = String(req.body.next || '');
   if (!cur) return res.status(400).json({ error: 'Enter your current password.' });
   if (nw.length < 12 || nw.length > 128) return res.status(400).json({ error: 'New password must be 12 to 128 characters.' });
   if (nw === cur) return res.status(400).json({ error: 'New password must be different from the current password.' });
 
-  const adm = await getAdminAuth();
+  const adm = await getAdminAuth(dept);
   const curHash = await hashCodeAsync(cur.slice(0, 128), adm.salt);
   const expected = Buffer.from(adm.hash, 'hex');
   if (curHash.length !== expected.length || !crypto.timingSafeEqual(curHash, expected)) {
     return res.status(403).json({ error: 'Current password is incorrect.' });
   }
 
+  const key = dept === 'IT' ? 'admin_auth' : `admin_auth_${dept}`;
   const salt = crypto.randomBytes(16).toString('hex');
   const hash = (await hashCodeAsync(nw, salt)).toString('hex');
-  await col().settings.updateOne({ k: 'admin_auth' }, { $set: { id: ADMIN_ID, salt, hash } }, { upsert: true });
-  for (const [k, s] of sessions) if (s.name === 'asid' && k !== req.token) sessions.delete(k);
-  log({ event: 'admin_password_changed' });
+  await col().settings.updateOne({ k: key }, { $set: { id: req.user.id, dept, salt, hash } }, { upsert: true });
+  for (const [k, s] of sessions) if (s.name === 'asid' && s.dept === dept && k !== req.token) sessions.delete(k);
+  log({ event: 'admin_password_changed', dept });
   res.json({ ok: true });
 }));
 
 app.post('/api/admin/logout', (req, res) => { end(req, res, 'asid'); res.json({ ok: true }); });
-app.get('/api/admin/summary', auth('asid'), ah(async (req, res) => res.json(await summary())));
+app.get('/api/admin/summary', auth('asid'), ah(async (req, res) => res.json(await summary(req.user.dept || 'IT'))));
 
 app.post('/api/admin/close', auth('asid'), ah(async (req, res) => {
-  await col().settings.updateOne({ k: 'closed' }, { $set: { k: 'closed', v: '1' } }, { upsert: true });
-  log({ event: 'window_closed' });
+  const dept = req.user.dept || 'IT';
+  await col().settings.updateOne({ k: closedKey(dept) }, { $set: { k: closedKey(dept), v: '1' } }, { upsert: true });
+  log({ event: 'window_closed', dept });
   res.json({ ok: true });
 }));
 
 app.post('/api/admin/reopen', auth('asid'), ah(async (req, res) => {
-  await col().settings.updateOne({ k: 'closed' }, { $set: { k: 'closed', v: '0' } }, { upsert: true });
-  log({ event: 'window_reopened' });
+  const dept = req.user.dept || 'IT';
+  await col().settings.updateOne({ k: closedKey(dept) }, { $set: { k: closedKey(dept), v: '0' } }, { upsert: true });
+  log({ event: 'window_reopened', dept });
   res.json({ ok: true });
 }));
 
 const csvCell = v => { v = String(v); if (/^[=+@]/.test(v)) v = "'" + v; return `"${v.replace(/"/g, '""')}"`; };
 const sendCsv = (res, name, T) => { res.set({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${name}"` }); res.send(T.map(r => r.map(csvCell).join(',')).join('\r\n')); };
 const filterSem = (T, colIdx, sem) => sem ? [T[0], ...T.slice(1).filter(r => r[colIdx] === sem)] : T;
-const semParam = req => { const s = String(req.query.sem || '').trim().toUpperCase(); return COURSES.some(c => c.sem === s) ? s : ''; };
+const semParam = (req, dept) => { const s = String(req.query.sem || '').trim().toUpperCase(); return (DEPT_COURSES[dept] || COURSES).some(c => c.sem === s) ? s : ''; };
 
-app.get('/api/admin/participation.csv', auth('asid'), ah(async (req, res) => { const s = semParam(req); sendCsv(res, s ? `participation-sem-${s}.csv` : 'participation.csv', filterSem((await summary()).P, 0, s)); }));
-app.get('/api/admin/rating_summary.csv', auth('asid'), ah(async (req, res) => { const s = semParam(req); sendCsv(res, s ? `rating_summary-sem-${s}.csv` : 'rating_summary.csv', filterSem((await summary()).S, 0, s)); }));
-app.get('/api/admin/students.csv', auth('asid'), ah(async (req, res) => { const s = semParam(req); sendCsv(res, s ? `students-sem-${s}.csv` : 'students.csv', filterSem((await summary()).ST, 2, s)); }));
+app.get('/api/admin/participation.csv', auth('asid'), ah(async (req, res) => { const dept = req.user.dept || 'IT', s = semParam(req, dept); sendCsv(res, s ? `participation-sem-${s}.csv` : 'participation.csv', filterSem((await summary(dept)).P, 0, s)); }));
+app.get('/api/admin/rating_summary.csv', auth('asid'), ah(async (req, res) => { const dept = req.user.dept || 'IT', s = semParam(req, dept); sendCsv(res, s ? `rating_summary-sem-${s}.csv` : 'rating_summary.csv', filterSem((await summary(dept)).S, 0, s)); }));
+app.get('/api/admin/students.csv', auth('asid'), ah(async (req, res) => { const dept = req.user.dept || 'IT', s = semParam(req, dept); sendCsv(res, s ? `students-sem-${s}.csv` : 'students.csv', filterSem((await summary(dept)).ST, 2, s)); }));
 
 /* ---------- static + errors ---------- */
 app.get('/healthz', ah(async (req, res) => {
